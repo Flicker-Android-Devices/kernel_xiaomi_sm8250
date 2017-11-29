@@ -962,7 +962,7 @@ static int __remove_mapping(struct address_space *mapping, struct page *page,
 		if (lru_gen_enabled() && reclaimed && !mapping_exiting(mapping))
 			shadow = workingset_eviction(mapping, page);
 		mem_cgroup_swapout(page, swap);
-		__delete_from_swap_cache(page, shadow);
+		__delete_from_swap_cache(page, swap, shadow);
 		xa_unlock_irqrestore(&mapping->i_pages, flags);
 		put_swap_page(page, swap);
 	} else {
