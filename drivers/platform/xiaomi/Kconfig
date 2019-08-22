@@ -1,0 +1,96 @@
+# Xiaomi configuration options
+
+config TARGET_PRODUCT_XIAOMI
+	bool "Xiaomi device"
+	depends on ARCH_QCOM
+	help
+	  Support for Xiaomi products
+
+config TARGET_PRODUCT_XIAOMI_SM8250
+	bool "Xiaomi SM8250"
+	depends on ARCH_QCOM
+	select TARGET_PRODUCT_XIAOMI
+	help
+	  Support for Xiaomi SM8250 devices
+
+menu "Xiaomi board selection"
+
+	config TARGET_PRODUCT_ALIOTH
+		bool "Xiaomi alioth board"
+		select TARGET_PRODUCT_XIAOMI_SM8250
+		help
+		  Support for Redmi K40 / POCO F3 / Mi 11X
+
+	config TARGET_PRODUCT_APOLLO
+		bool "Xiaomi apollo board"
+		select TARGET_PRODUCT_XIAOMI_SM8250
+		help
+		  Support for Mi 10T / Mi 10T Pro / Redmi K30S Ultra
+
+	config TARGET_PRODUCT_CAS
+		bool "Xiaomi cas board"
+		select TARGET_PRODUCT_XIAOMI_SM8250
+		help
+		  Support for Mi 10 Ultra
+
+	config TARGET_PRODUCT_CMI
+		bool "Xiaomi cmi board"
+		select TARGET_PRODUCT_XIAOMI_SM8250
+		help
+		  Support for Mi 10 Pro
+
+	config TARGET_PRODUCT_DAGU
+		bool "Xiaomi dagu board"
+		select TARGET_PRODUCT_XIAOMI_SM8250
+		help
+		  Support for Xiaomi Pad 5 Pro 12.4
+
+	config TARGET_PRODUCT_ELISH
+		bool "Xiaomi elish board"
+		select TARGET_PRODUCT_XIAOMI_SM8250
+		help
+		  Support for Xiaomi Pad 5 Pro Wi-Fi
+
+	config TARGET_PRODUCT_ENUMA
+		bool "Xiaomi enuma board"
+		select TARGET_PRODUCT_XIAOMI_SM8250
+		help
+		  Support for Xiaomi Pad 5 Pro 5G
+
+	config TARGET_PRODUCT_LMI
+		bool "Xiaomi lmi board"
+		select TARGET_PRODUCT_XIAOMI_SM8250
+		help
+		  Support for Redmi K30 Pro / POCO F2 Pro
+
+	config TARGET_PRODUCT_MUNCH
+		bool "Xiaomi munch board"
+		select TARGET_PRODUCT_XIAOMI_SM8250
+		help
+		  Support for Redmi K40S / POCO F4
+
+	config TARGET_PRODUCT_PIPA
+		bool "Xiaomi pipa board"
+		select TARGET_PRODUCT_XIAOMI_SM8250
+		help
+		  Support for Xiaomi Pad 6
+
+	config TARGET_PRODUCT_PSYCHE
+		bool "Xiaomi psyche board"
+		select TARGET_PRODUCT_XIAOMI_SM8250
+		help
+		  Support for Xiaomi 12X
+
+	config TARGET_PRODUCT_THYME
+		bool "Xiaomi thyme board"
+		select TARGET_PRODUCT_XIAOMI_SM8250
+		help
+		  Support for Mi 10S
+
+	config TARGET_PRODUCT_UMI
+		bool "Xiaomi umi board"
+		select TARGET_PRODUCT_XIAOMI_SM8250
+		help
+		  Support for Mi 10
+
+endmenu
