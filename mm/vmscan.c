@@ -985,7 +985,7 @@ static int __remove_mapping(struct address_space *mapping, struct page *page,
 		void *shadow = NULL;
 
 		/* get a shadow entry before mem_cgroup_swapout() clears page_memcg() */
-		if (lru_gen_enabled() && reclaimed && !mapping_exiting(mapping))
+		if (reclaimed && !mapping_exiting(mapping))
 			shadow = workingset_eviction(mapping, page);
 		mem_cgroup_swapout(page, swap);
 		__delete_from_swap_cache(page, swap, shadow);
