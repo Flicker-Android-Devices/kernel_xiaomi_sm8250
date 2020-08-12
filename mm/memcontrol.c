@@ -6129,10 +6129,14 @@ static int memory_stat_show(struct seq_file *m, void *v)
 	seq_printf(m, "pglazyfree %lu\n", acc.events[PGLAZYFREE]);
 	seq_printf(m, "pglazyfreed %lu\n", acc.events[PGLAZYFREED]);
 
-	seq_printf(m, "workingset_refault %lu\n",
-		   acc.stat[WORKINGSET_REFAULT]);
-	seq_printf(m, "workingset_activate %lu\n",
-		   acc.stat[WORKINGSET_ACTIVATE]);
+	seq_printf(m, "workingset_refault_anon %lu\n",
+		   acc.stat[WORKINGSET_REFAULT_ANON]);
+	seq_printf(m, "workingset_refault_file %lu\n",
+		   acc.stat[WORKINGSET_REFAULT_FILE]);
+	seq_printf(m, "workingset_activate_anon %lu\n",
+		   acc.stat[WORKINGSET_ACTIVATE_ANON]);
+	seq_printf(m, "workingset_activate_file %lu\n",
+		   acc.stat[WORKINGSET_ACTIVATE_FILE]);
 	seq_printf(m, "workingset_nodereclaim %lu\n",
 		   acc.stat[WORKINGSET_NODERECLAIM]);
 
