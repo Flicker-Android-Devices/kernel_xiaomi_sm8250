@@ -6137,6 +6137,10 @@ static int memory_stat_show(struct seq_file *m, void *v)
 		   acc.stat[WORKINGSET_ACTIVATE_ANON]);
 	seq_printf(m, "workingset_activate_file %lu\n",
 		   acc.stat[WORKINGSET_ACTIVATE_FILE]);
+	seq_printf(m, "workingset_restore_anon %lu\n",
+		   acc.stat[WORKINGSET_RESTORE_ANON]);
+	seq_printf(m, "workingset_restore_file %lu\n",
+		   acc.stat[WORKINGSET_RESTORE_FILE]);
 	seq_printf(m, "workingset_nodereclaim %lu\n",
 		   acc.stat[WORKINGSET_NODERECLAIM]);
 
