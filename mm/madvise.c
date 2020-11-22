@@ -1271,7 +1271,6 @@ static ssize_t do_process_madvise(int pidfd, struct iov_iter *iter,
 		ret = total_len - iov_iter_count(iter);
 
 	mmput(mm);
-	return ret;
 
 release_task:
 	put_task_struct(task);
