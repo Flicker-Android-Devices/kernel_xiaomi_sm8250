@@ -1243,8 +1243,7 @@ static ssize_t do_process_madvise(int pidfd, struct iov_iter *iter,
 		goto put_pid;
 	}
 
-	if (task->mm != current->mm &&
-	    !process_madvise_behavior_valid(behavior)) {
+	if (!process_madvise_behavior_valid(behavior)) {
 		ret = -EINVAL;
 		goto release_task;
 	}
