@@ -65,7 +65,11 @@ extern int mi_log_level;
 			pr_err(fmt, ##args);                                   \
 	} while (0)
 
+#ifdef CONFIG_TARGET_PRODUCT_APOLLO
 #define XIAOMI_ROI 1
+#else
+#define XIAOMI_ROI 0
+#endif
 
 #if XIAOMI_ROI
 #define DIFF_SENSE_NODE 7
