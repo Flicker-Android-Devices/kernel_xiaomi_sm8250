@@ -1,3 +1,89 @@
+ifeq ($(CONFIG_TARGET_PRODUCT_XIAOMI),y)
+ifeq ($(CONFIG_TARGET_PRODUCT_XIAOMI_SM8250),y)
+ifeq ($(CONFIG_BUILD_ARM64_DT_OVERLAY),y)
+
+ifeq ($(CONFIG_TARGET_PRODUCT_ALIOTH),y)
+dtbo-$(CONFIG_TARGET_PRODUCT_ALIOTH) += \
+                alioth-sm8250-overlay.dtbo
+alioth-sm8250-overlay.dtbo-base := kona.dtb kona-v2.dtb kona-v2.1.dtb
+endif
+
+ifeq ($(CONFIG_TARGET_PRODUCT_APOLLO),y)
+dtbo-$(CONFIG_TARGET_PRODUCT_APOLLO) += \
+                apollo-sm8250-overlay.dtbo
+apollo-sm8250-overlay.dtbo-base := kona.dtb kona-v2.dtb kona-v2.1.dtb
+endif
+
+ifeq ($(CONFIG_TARGET_PRODUCT_CAS),y)
+dtbo-$(CONFIG_TARGET_PRODUCT_CAS) += \
+                cas-sm8250-overlay.dtbo
+cas-sm8250-overlay.dtbo-base := kona.dtb kona-v2.dtb kona-v2.1.dtb
+endif
+
+ifeq ($(CONFIG_TARGET_PRODUCT_CMI),y)
+dtbo-$(CONFIG_TARGET_PRODUCT_CMI) += \
+                cmi-sm8250-overlay.dtbo
+cmi-sm8250-overlay.dtbo-base := kona.dtb kona-v2.dtb kona-v2.1.dtb
+endif
+
+ifeq ($(CONFIG_TARGET_PRODUCT_DAGU),y)
+dtbo-$(CONFIG_TARGET_PRODUCT_DAGU) += \
+                dagu-sm8250-overlay.dtbo
+dagu-sm8250-overlay.dtbo-base := kona.dtb kona-v2.dtb kona-v2.1.dtb
+endif
+
+ifeq ($(CONFIG_TARGET_PRODUCT_ELISH),y)
+dtbo-$(CONFIG_TARGET_PRODUCT_ELISH) += \
+                elish-sm8250-overlay.dtbo
+elish-sm8250-overlay.dtbo-base := kona.dtb kona-v2.dtb kona-v2.1.dtb
+endif
+
+ifeq ($(CONFIG_TARGET_PRODUCT_ENUMA),y)
+dtbo-$(CONFIG_TARGET_PRODUCT_ENUMA) += \
+                enuma-sm8250-overlay.dtbo
+enuma-sm8250-overlay.dtbo-base := kona.dtb kona-v2.dtb kona-v2.1.dtb
+endif
+
+ifeq ($(CONFIG_TARGET_PRODUCT_LMI),y)
+dtbo-$(CONFIG_TARGET_PRODUCT_LMI) += \
+                lmi-sm8250-overlay.dtbo
+lmi-sm8250-overlay.dtbo-base := kona.dtb kona-v2.dtb kona-v2.1.dtb
+endif
+
+ifeq ($(CONFIG_TARGET_PRODUCT_MUNCH),y)
+dtbo-$(CONFIG_TARGET_PRODUCT_MUNCH) += \
+                munch-sm8250-overlay.dtbo
+munch-sm8250-overlay.dtbo-base := kona.dtb kona-v2.dtb kona-v2.1.dtb
+endif
+
+ifeq ($(CONFIG_TARGET_PRODUCT_PIPA),y)
+dtbo-$(CONFIG_TARGET_PRODUCT_PIPA) += \
+                pipa-sm8250-overlay.dtbo
+pipa-sm8250-overlay.dtbo-base := kona.dtb kona-v2.dtb kona-v2.1.dtb
+endif
+
+ifeq ($(CONFIG_TARGET_PRODUCT_PSYCHE),y)
+dtbo-$(CONFIG_TARGET_PRODUCT_PSYCHE) += \
+                psyche-sm8250-overlay.dtbo
+psyche-sm8250-overlay.dtbo-base := kona.dtb kona-v2.dtb kona-v2.1.dtb
+endif
+
+ifeq ($(CONFIG_TARGET_PRODUCT_THYME),y)
+dtbo-$(CONFIG_TARGET_PRODUCT_THYME) += \
+                thyme-sm8250-overlay.dtbo
+thyme-sm8250-overlay.dtbo-base := kona.dtb kona-v2.dtb kona-v2.1.dtb
+endif
+
+ifeq ($(CONFIG_TARGET_PRODUCT_UMI),y)
+dtbo-$(CONFIG_TARGET_PRODUCT_UMI) += \
+                umi-sm8250-overlay.dtbo
+umi-sm8250-overlay.dtbo-base := kona.dtb kona-v2.dtb kona-v2.1.dtb
+endif
+
+endif
+endif
+
+else
 ifeq ($(CONFIG_BUILD_ARM64_DT_OVERLAY),y)
         dtbo-$(CONFIG_ARCH_KONA) += \
                 kona-cdp-overlay.dtbo \
@@ -509,6 +595,7 @@ dtb-$(CONFIG_ARCH_SDM429) += sdm429-mtp.dtb \
 	sdm429-qrd.dtb \
 	sda429-mtp.dtb \
 	sda429-cdp.dtb
+endif
 endif
 
 always		:= $(dtb-y)
