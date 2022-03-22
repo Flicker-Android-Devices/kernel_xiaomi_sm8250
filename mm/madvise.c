@@ -1276,8 +1276,7 @@ static ssize_t do_process_madvise(int pidfd, struct iov_iter *iter,
 		iov_iter_advance(iter, iovec.iov_len);
 	}
 
-	if (ret == 0)
-		ret = total_len - iov_iter_count(iter);
+	ret = (total_len - iov_iter_count(iter)) ? : ret;
 
 release_mm:
 	mmput(mm);
