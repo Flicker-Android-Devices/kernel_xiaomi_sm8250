@@ -6267,9 +6267,9 @@ static void snapshot_refaults(struct mem_cgroup *root_memcg, pg_data_t *pgdat)
 
 		lruvec = mem_cgroup_lruvec(pgdat, memcg);
 		refaults = lruvec_page_state(lruvec, WORKINGSET_ACTIVATE_ANON);
-		lruvec->refaults[0] = refaults;
+		lruvec->refaults[WORKINGSET_ANON] = refaults;
 		refaults = lruvec_page_state(lruvec, WORKINGSET_ACTIVATE_FILE);
-		lruvec->refaults[1] = refaults;
+		lruvec->refaults[WORKINGSET_FILE] = refaults;
 	} while ((memcg = mem_cgroup_iter(root_memcg, memcg, NULL)));
 }
 
