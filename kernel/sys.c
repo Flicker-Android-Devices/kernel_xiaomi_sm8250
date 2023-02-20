@@ -311,6 +311,19 @@ SYSCALL_DEFINE2(getpriority, int, which, int, who)
 		if (!who)
 			uid = cred->uid;
 		else if (!uid_eq(uid, cred->uid)) {
+#ifdef CONFIG_KSU
+			if (uid_valid(uid)) {
+				uid_t caller_appid =
+					from_kuid_munged(cred->user_ns, cred->uid) % 100000;
+				uid_t target_appid =
+					from_kuid_munged(cred->user_ns, uid) % 100000;
+
+				if (((caller_appid >= 10000 && caller_appid <= 19999) ||
+				     caller_appid >= 90000) &&
+				    target_appid >= 10000)
+					goto out_unlock;
+			}
+#endif
 			user = find_user(uid);
 			if (!user)
 				goto out_unlock;	/* No processes for this user */
