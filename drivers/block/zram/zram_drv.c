@@ -1663,38 +1663,39 @@ out:
 	return ret;
 }
 
-static int zram_bvec_write(struct zram *zram, struct bio_vec *bvec,
-				u32 index, int offset, struct bio *bio)
+/*
+ * This is a partial IO. Read the full page before writing the changes.
+ */
+static int zram_bvec_write_partial(struct zram *zram, struct bio_vec *bvec,
+				   u32 index, int offset, struct bio *bio)
 {
-	struct page *page = bvec->bv_page;
+	struct page *page = alloc_page(GFP_NOIO | __GFP_HIGHMEM);
 	int ret;
 
-	if (is_partial_io(bvec)) {
-		void *src, *dst;
-		/*
-		 * This is a partial IO. We need to read the full page
-		 * before to write the changes.
-		 */
-		page = alloc_page(GFP_NOIO|__GFP_HIGHMEM);
-		if (!page)
-			return -ENOMEM;
+	if (!page)
+		return -ENOMEM;
 
-		ret = zram_read_page(zram, page, index, bio, true);
-		if (ret)
-			goto out;
+	ret = zram_read_page(zram, page, index, bio, true);
+	if (!ret) {
+		void *src = kmap_atomic(bvec->bv_page);
+		void *dst = kmap_atomic(page);
 
-		src = kmap_atomic(bvec->bv_page);
-		dst = kmap_atomic(page);
 		memcpy(dst + offset, src + bvec->bv_offset, bvec->bv_len);
 		kunmap_atomic(dst);
 		kunmap_atomic(src);
-	}
 
-	ret = zram_write_page(zram, page, index);
-out:
-	if (is_partial_io(bvec))
-		__free_page(page);
+		ret = zram_write_page(zram, page, index);
+	}
+	__free_page(page);
 	return ret;
+}
+
+static int zram_bvec_write(struct zram *zram, struct bio_vec *bvec,
+			   u32 index, int offset, struct bio *bio)
+{
+	if (is_partial_io(bvec))
+		return zram_bvec_write_partial(zram, bvec, index, offset, bio);
+	return zram_write_page(zram, bvec->bv_page, index);
 }
 
 #ifdef CONFIG_ZRAM_MULTI_COMP
