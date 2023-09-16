@@ -8324,28 +8324,35 @@ static int find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 	cpumask_t *candidates;
 	bool is_rtg, curr_is_rtg;
 	struct find_best_target_env fbt_env;
-	bool latency_sensitive = uclamp_latency_sensitive(p);
-	bool need_idle = wake_to_idle(p) || latency_sensitive;
+	bool latency_sensitive;
+	bool need_idle;
 	int placement_boost = task_boost_policy(p);
 	u64 start_t = 0;
 	int delta = 0;
 	int task_boost = per_task_boost(p);
-#ifdef CONFIG_SCHED_TUNE
-	int boosted = (schedtune_task_boost(p) > 0) || (task_boost > 0);
-	bool prefer_high_cap = schedtune_prefer_high_cap(p);
-#else
-	int boosted = (uclamp_boosted(p) > 0) || (task_boost > 0);
-	bool prefer_high_cap = boosted || (latency_sensitive && uclamp_boosted(p));
-#endif
+	int boosted;
+	bool prefer_high_cap;
 	int start_cpu;
 
 	if (is_many_wakeup(sibling_count_hint) && prev_cpu != cpu &&
 			cpumask_test_cpu(prev_cpu, &p->cpus_allowed))
 		return prev_cpu;
 
+	rcu_read_lock();
+
+	latency_sensitive = uclamp_latency_sensitive(p);
+	need_idle = wake_to_idle(p) || latency_sensitive;
+#ifdef CONFIG_SCHED_TUNE
+	boosted = (schedtune_task_boost(p) > 0) || (task_boost > 0);
+	prefer_high_cap = schedtune_prefer_high_cap(p);
+#else
+	boosted = (uclamp_boosted(p) > 0) || (task_boost > 0);
+	prefer_high_cap = boosted;
+#endif
+
 	start_cpu = get_start_cpu(p, sync_boost);
 	if (start_cpu < 0)
-		goto eas_not_ready;
+		goto fail;
 
 	is_rtg = task_in_related_thread_group(p);
 	curr_is_rtg = task_in_related_thread_group(cpu_rq(cpu)->curr);
@@ -8370,10 +8377,10 @@ static int find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 				bias_to_this_cpu(p, cpu, start_cpu)) {
 		best_energy_cpu = cpu;
 		fbt_env.fastpath = SYNC_WAKEUP;
+		rcu_read_unlock();
 		goto done;
 	}
 
-	rcu_read_lock();
 	pd = rcu_dereference(rd->pd);
 	if (!pd)
 		goto fail;
@@ -8387,6 +8394,11 @@ static int find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 		sd = sd->parent;
 	if (!sd)
 		goto fail;
+
+	if (!task_util_est(p) && !uclamp_eff_value(p, UCLAMP_MIN) &&
+	    !need_idle && cpumask_test_cpu(prev_cpu, &p->cpus_allowed) &&
+	    cpu_active(prev_cpu) && !cpu_isolated(prev_cpu))
+		goto unlock;
 
 	if (sched_feat(FIND_BEST_TARGET)) {
 		fbt_env.is_rtg = is_rtg;
@@ -8499,7 +8511,6 @@ done:
 
 fail:
 	rcu_read_unlock();
-eas_not_ready:
 	return -1;
 }
 
