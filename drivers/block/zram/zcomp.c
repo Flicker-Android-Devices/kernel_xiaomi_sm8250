@@ -43,6 +43,7 @@ static void zcomp_strm_free(struct zcomp_strm *zstrm)
 {
 	if (!IS_ERR_OR_NULL(zstrm->tfm))
 		crypto_free_comp(zstrm->tfm);
+	vfree(zstrm->local_copy);
 	vfree(zstrm->buffer);
 	kfree(zstrm);
 }
@@ -58,12 +59,14 @@ static struct zcomp_strm *zcomp_strm_alloc(struct zcomp *comp)
 		return NULL;
 
 	zstrm->tfm = crypto_alloc_comp(comp->name, 0, 0);
+	zstrm->local_copy = vzalloc(PAGE_SIZE);
 	/*
 	 * allocate 2 pages. 1 for compressed data, plus 1 extra for the
 	 * case when compressed size is larger than the original one
 	 */
 	zstrm->buffer = vzalloc(2 * PAGE_SIZE);
-	if (IS_ERR_OR_NULL(zstrm->tfm) || !zstrm->buffer) {
+	if (IS_ERR_OR_NULL(zstrm->tfm) || !zstrm->buffer ||
+	    !zstrm->local_copy) {
 		zcomp_strm_free(zstrm);
 		zstrm = NULL;
 	}
