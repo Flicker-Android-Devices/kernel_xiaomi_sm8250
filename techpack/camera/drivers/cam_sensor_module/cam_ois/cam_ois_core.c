@@ -286,6 +286,9 @@ static int cam_ois_slaveInfo_pkt_parser(struct cam_ois_ctrl_t *o_ctrl,
 		o_ctrl->is_ois_calib = ois_info->is_ois_calib;
 #ifdef CONFIG_TARGET_PRODUCT_XIAOMI
 		o_ctrl->is_ois_pre_init = ois_info->is_ois_pre_init;
+#ifdef CONFIG_TARGET_PRODUCT_PSYCHE
+		o_ctrl->is_ois_post_init = ois_info->is_ois_post_init;
+#endif
 #endif
 		memcpy(o_ctrl->ois_name, ois_info->ois_name, OIS_NAME_LEN);
 		o_ctrl->ois_name[OIS_NAME_LEN - 1] = '\0';
@@ -1456,6 +1459,31 @@ static int cam_ois_pkt_parse(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 						dev_config.packet_handle);
 					return rc;
 				}
+#ifdef CONFIG_TARGET_PRODUCT_PSYCHE
+			} else if ((o_ctrl->is_ois_post_init != 0) &&
+				(o_ctrl->i2c_post_init_data.is_settings_valid ==
+				0)) {
+				CAM_DBG(CAM_OIS,
+					"Received post init settings");
+				i2c_reg_settings =
+					&(o_ctrl->i2c_post_init_data);
+				i2c_reg_settings->is_settings_valid = 1;
+				i2c_reg_settings->request_id = 0;
+				rc = cam_sensor_i2c_command_parser(
+					&o_ctrl->io_master_info,
+					i2c_reg_settings,
+					&cmd_desc[i], 1, NULL);
+				if (rc < 0) {
+					CAM_ERR(CAM_OIS,
+						"post init settings parsing failed: %d",
+						rc);
+					cam_mem_put_cpu_buf(
+						cmd_desc[i].mem_handle);
+					cam_mem_put_cpu_buf(
+						dev_config.packet_handle);
+					return rc;
+				}
+#endif
 #endif
 			}
 			break;
@@ -1555,6 +1583,18 @@ static int cam_ois_pkt_parse(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 			}
 		}
 
+#if defined(CONFIG_TARGET_PRODUCT_XIAOMI) && defined(CONFIG_TARGET_PRODUCT_PSYCHE)
+		if (o_ctrl->is_ois_post_init) {
+			CAM_DBG(CAM_OIS, "apply post init settings");
+			rc = cam_ois_apply_settings(o_ctrl,
+				&o_ctrl->i2c_post_init_data);
+			if (rc) {
+				CAM_ERR(CAM_OIS, "Cannot apply post init data");
+				goto pwr_dwn;
+			}
+		}
+#endif
+
 		rc = delete_request(&o_ctrl->i2c_init_data);
 		if (rc < 0) {
 			CAM_WARN(CAM_OIS,
@@ -1574,6 +1614,14 @@ static int cam_ois_pkt_parse(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 				"Fail deleting Pre Init data: rc: %d", rc);
 			rc = 0;
 		}
+#ifdef CONFIG_TARGET_PRODUCT_PSYCHE
+		rc = delete_request(&o_ctrl->i2c_post_init_data);
+		if (rc < 0) {
+			CAM_WARN(CAM_OIS,
+				"Fail deleting Post Init data: rc: %d", rc);
+			rc = 0;
+		}
+#endif
 #endif
 		break;
 	case CAM_OIS_PACKET_OPCODE_OIS_CONTROL:
@@ -1775,6 +1823,10 @@ void cam_ois_shutdown(struct cam_ois_ctrl_t *o_ctrl)
 #ifdef CONFIG_TARGET_PRODUCT_XIAOMI
 	if (o_ctrl->i2c_pre_init_data.is_settings_valid == 1)
 		delete_request(&o_ctrl->i2c_pre_init_data);
+#ifdef CONFIG_TARGET_PRODUCT_PSYCHE
+	if (o_ctrl->i2c_post_init_data.is_settings_valid == 1)
+		delete_request(&o_ctrl->i2c_post_init_data);
+#endif
 #endif
 
 	kfree(power_info->power_setting);
@@ -1907,6 +1959,10 @@ int cam_ois_driver_cmd(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 #ifdef CONFIG_TARGET_PRODUCT_XIAOMI
 		if (o_ctrl->i2c_pre_init_data.is_settings_valid == 1)
 			delete_request(&o_ctrl->i2c_pre_init_data);
+#ifdef CONFIG_TARGET_PRODUCT_PSYCHE
+		if (o_ctrl->i2c_post_init_data.is_settings_valid == 1)
+			delete_request(&o_ctrl->i2c_post_init_data);
+#endif
 #endif
 
 		break;

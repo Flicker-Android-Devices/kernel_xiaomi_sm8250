@@ -149,7 +149,13 @@ struct cam_ois_ctrl_t {
 	uint32_t open_cnt;
 #ifdef CONFIG_TARGET_PRODUCT_XIAOMI
 	struct i2c_settings_array i2c_pre_init_data;
+#ifdef CONFIG_TARGET_PRODUCT_PSYCHE
+	struct i2c_settings_array i2c_post_init_data;
+#endif
 	uint8_t is_ois_pre_init;
+#ifdef CONFIG_TARGET_PRODUCT_PSYCHE
+	uint8_t is_ois_post_init;
+#endif
 #ifdef ENABLE_OIS_EIS
 	struct ois_data_eis_t ois_data;
 #ifdef CONFIG_CAMERA_CAS
