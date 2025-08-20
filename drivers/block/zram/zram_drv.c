@@ -35,6 +35,7 @@
 #include <linux/cpuhotplug.h>
 
 #include "zram_drv.h"
+#include "zram_ioctl.h"
 
 static DEFINE_IDR(zram_index_idr);
 /* idr index must be protected */
@@ -3085,6 +3086,8 @@ static const struct block_device_operations zram_devops = {
 	.open = zram_open,
 	.swap_slot_free_notify = zram_slot_free_notify,
 	.rw_page = zram_rw_page,
+	.ioctl = zram_ioctl,
+	.compat_ioctl = zram_ioctl,
 	.owner = THIS_MODULE
 };
 
