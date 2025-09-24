@@ -56,11 +56,13 @@ static int zram_process_walker(pmd_t *pmd, unsigned long start,
 	struct zram *zram = private->zram;
 	struct zram_pp_ctl *pp_ctl = private->pp_ctl;
 	struct vm_area_struct *vma = walk->vma;
+	struct swap_info_struct *sis;
 	pte_t *ptep, pte;
 	swp_entry_t entry;
 	spinlock_t *ptl;
 	unsigned long addr;
-	u32 index;
+	unsigned long index;
+	u64 nr_pages = zram->disksize >> PAGE_SHIFT;
 
 	if (pmd_trans_unstable(pmd))
 		return 0;
@@ -75,11 +77,23 @@ static int zram_process_walker(pmd_t *pmd, unsigned long start,
 
 		if (!is_swap_pte(pte))
 			continue;
+
 		entry = pte_to_swp_entry(pte);
-		if (unlikely(non_swap_entry(entry)))
+
+		/* prevent the swapoff race condition */
+		sis = get_swap_device(entry);
+		if (unlikely(!sis))
 			continue;
+		if (unlikely(!sis->bdev || !sis->bdev->bd_disk ||
+			     sis->bdev->bd_disk->private_data != zram)) {
+			put_swap_device(sis);
+			continue;
+		}
+		put_swap_device(sis);
 
 		index = swp_offset(entry);
+		if (unlikely(index >= nr_pages))
+			continue;
 
 		/* Use PAGE_WRITEBACK for single index */
 		scan_slots_for_writeback(zram, 0, index, index+1, pp_ctl);
