@@ -29,6 +29,7 @@
 struct zram_process_walk_private {
 	struct zram *zram;
 	struct zram_pp_ctl *pp_ctl;
+	unsigned int cmd;
 	u64 nr_remaining_pages;
 	unsigned long next_addr;
 };
@@ -59,6 +60,7 @@ static int zram_process_walker(pmd_t *pmd, unsigned long start,
 	struct zram_process_walk_private *private = walk->private;
 	struct zram *zram = private->zram;
 	struct zram_pp_ctl *pp_ctl = private->pp_ctl;
+	unsigned int cmd = private->cmd;
 	struct vm_area_struct *vma = walk->vma;
 	struct swap_info_struct *sis;
 	pte_t *ptep, pte;
@@ -106,43 +108,59 @@ static int zram_process_walker(pmd_t *pmd, unsigned long start,
 		if (unlikely(index >= nr_pages))
 			continue;
 
-		/* Use PAGE_WRITEBACK for single index */
-		scan_slots_for_writeback(zram, 0, index, index+1, pp_ctl);
-		if (private->nr_remaining_pages != NR_PAGES_UNLIMITED)
-			private->nr_remaining_pages--;
+		if (cmd == ZRAM_ANDROID_IOC_PROCESS_RANGE_WRITEBACK) {
+			/* Use PAGE_WRITEBACK for single index */
+			scan_slots_for_writeback(zram, 0, index, index+1,
+						 pp_ctl);
+			if (private->nr_remaining_pages != NR_PAGES_UNLIMITED)
+				private->nr_remaining_pages--;
+		} else if (cmd == ZRAM_ANDROID_IOC_PROCESS_PREFETCH) {
+			scan_slot_for_prefetch(zram, index, pp_ctl);
+		}
 	}
 
 	cond_resched();
 	return 0;
 }
 
-static int zram_ioctl_process_writeback_scan(struct zram *zram,
-	struct zram_android_ioc_process_range_writeback *ioc_prwb,
+static int zram_ioctl_process_scan(struct zram *zram, unsigned int cmd,
+	__aligned_u64 pidfd,
+	struct zram_android_ioc_process_range_writeback *prwb,
 	struct zram_pp_ctl *ctl)
 {
 	struct mm_struct *mm;
 	struct vm_area_struct *vma;
 	struct task_struct *task;
 	struct pid *pid;
-	unsigned long start_addr = (unsigned long)ioc_prwb->start_addr;
+	unsigned long start_addr = 0;
+	u64 nr_remaining_pages = 0;
 	unsigned int f_flags;
 	int ret = 0;
 	struct zram_process_walk_private private = {
 		.zram = zram,
 		.pp_ctl = ctl,
-		.nr_remaining_pages = ioc_prwb->size ?
-			DIV_ROUND_UP_ULL(ioc_prwb->size, PAGE_SIZE) :
-			NR_PAGES_UNLIMITED,
+		.cmd = cmd,
 	};
 	struct mm_walk walk = {
 		.pmd_entry = zram_process_walker,
 		.private = &private
 	};
 
-	if (ioc_prwb->pidfd > UINT_MAX)
+	if (cmd == ZRAM_ANDROID_IOC_PROCESS_RANGE_WRITEBACK) {
+		start_addr = (unsigned long)prwb->start_addr;
+		nr_remaining_pages = prwb->size ?
+			DIV_ROUND_UP_ULL(prwb->size, PAGE_SIZE) : 0;
+	}
+
+	if (!nr_remaining_pages)
+		private.nr_remaining_pages = NR_PAGES_UNLIMITED;
+	else
+		private.nr_remaining_pages = nr_remaining_pages;
+
+	if (pidfd > UINT_MAX)
 		return -EINVAL;
 
-	pid = pidfd_get_pid((unsigned int)ioc_prwb->pidfd, &f_flags);
+	pid = pidfd_get_pid((unsigned int)pidfd, &f_flags);
 	if (IS_ERR(pid))
 		return PTR_ERR(pid);
 
@@ -183,11 +201,13 @@ static int zram_ioctl_process_writeback_scan(struct zram *zram,
 			break;
 	}
 
-	if (ret > 0) {
-		ioc_prwb->next_addr = private.next_addr;
-		ret = 0;
-	} else {
-		ioc_prwb->next_addr = 0;
+	if (cmd == ZRAM_ANDROID_IOC_PROCESS_RANGE_WRITEBACK) {
+		if (ret > 0) {
+			prwb->next_addr = private.next_addr;
+			ret = 0;
+		} else {
+			prwb->next_addr = 0;
+		}
 	}
 
 	mmap_read_unlock(mm);
@@ -200,7 +220,7 @@ release_task:
 }
 
 static int zram_ioctl_process_writeback(struct zram *zram,
-	struct zram_android_ioc_process_range_writeback *ioc_prwb)
+	struct zram_android_ioc_process_range_writeback *prwb)
 {
 	struct zram_pp_ctl *pp_ctl = NULL;
 	struct zram_wb_ctl *wb_ctl = NULL;
@@ -242,14 +262,69 @@ static int zram_ioctl_process_writeback(struct zram *zram,
 		goto clear_pp_ctl;
 	}
 
-	ret = zram_ioctl_process_writeback_scan(zram, ioc_prwb, pp_ctl);
+	ret = zram_ioctl_process_scan(zram,
+				      ZRAM_ANDROID_IOC_PROCESS_RANGE_WRITEBACK,
+				      prwb->pidfd, prwb, pp_ctl);
 	if (!ret)
 		ret = zram_writeback_slots(zram, pp_ctl, wb_ctl);
 
-	ioc_prwb->written_bytes = wb_ctl->processed_bytes;
+	prwb->written_bytes = wb_ctl->processed_bytes;
 
 	release_wb_ctl(wb_ctl);
 clear_pp_ctl:
+	release_pp_ctl(zram, pp_ctl);
+clear_pp_in_progress:
+	atomic_set(&zram->pp_in_progress, 0);
+out_unlock:
+	up_read(&zram->init_lock);
+
+	return ret;
+}
+
+static int zram_ioctl_process_prefetch(struct zram *zram,
+	struct zram_android_ioc_process_prefetch *ioc_prefetch)
+{
+	struct zram_pp_ctl *pp_ctl = NULL;
+	int ret;
+
+	/* Require CAP_SYS_NICE for influencing process performance. */
+	if (!capable(CAP_SYS_NICE))
+		return -EPERM;
+
+	down_read(&zram->init_lock);
+	if (!init_done(zram)) {
+		ret = -EINVAL;
+		goto out_unlock;
+	}
+
+	if (!zram->backing_dev) {
+		ret = -ENODEV;
+		goto out_unlock;
+	}
+
+	/*
+	 * Prefetch should preempt writeback for the same process to avoid
+	 * blocking the launch. However, Prefetch and Writeback work in
+	 * parallel could have a race of block index, even operate in different
+	 * processes. Currently, we do not permit concurrent post-processing
+	 * actions via pp_in_progress flag.
+	 */
+	if (atomic_xchg(&zram->pp_in_progress, 1)) {
+		ret = -EAGAIN;
+		goto out_unlock;
+	}
+
+	pp_ctl = init_pp_ctl();
+	if (!pp_ctl) {
+		ret = -ENOMEM;
+		goto clear_pp_in_progress;
+	}
+
+	ret = zram_ioctl_process_scan(zram, ZRAM_ANDROID_IOC_PROCESS_PREFETCH,
+				      ioc_prefetch->pidfd, NULL, pp_ctl);
+	if (!ret)
+		ret = zram_prefetch_slots(zram, pp_ctl);
+
 	release_pp_ctl(zram, pp_ctl);
 clear_pp_in_progress:
 	atomic_set(&zram->pp_in_progress, 0);
@@ -276,6 +351,13 @@ int zram_ioctl(struct block_device *bdev, fmode_t mode,
 
 		if (copy_to_user(argp, &prwb, sizeof(prwb)))
 			ret = -EFAULT;
+	} else if (cmd == ZRAM_ANDROID_IOC_PROCESS_PREFETCH) {
+		struct zram_android_ioc_process_prefetch ioc_prefetch;
+
+		if (copy_from_user(&ioc_prefetch, argp, sizeof(ioc_prefetch)))
+			return -EFAULT;
+
+		ret = zram_ioctl_process_prefetch(zram, &ioc_prefetch);
 	} else if (cmd == ZRAM_ANDROID_IOC_PROCESS_WRITEBACK) {
 		/* Legacy: map to unlimited process_range_writeback */
 		struct zram_android_ioc_data ioc_data;
