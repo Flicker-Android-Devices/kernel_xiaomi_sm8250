@@ -124,7 +124,7 @@ static int zram_process_walker(pmd_t *pmd, unsigned long start,
 }
 
 static int zram_ioctl_process_scan(struct zram *zram, unsigned int cmd,
-	__aligned_u64 pidfd,
+	u64 pidfd,
 	struct zram_android_ioc_process_range_writeback *prwb,
 	struct zram_pp_ctl *ctl)
 {
