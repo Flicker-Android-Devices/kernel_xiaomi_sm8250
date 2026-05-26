@@ -2416,6 +2416,8 @@ static int read_from_zspool_raw(struct zram *zram, struct page *page, u32 index)
 	src = zs_map_object(zram->mem_pool, handle, ZS_MM_RO);
 	dst = kmap_atomic(page);
 	memcpy(dst, src, size);
+	if (size < PAGE_SIZE)
+		memset(dst + size, 0, PAGE_SIZE - size);
 	kunmap_atomic(dst);
 	zs_unmap_object(zram->mem_pool, handle);
 
