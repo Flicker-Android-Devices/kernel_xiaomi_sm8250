@@ -1631,7 +1631,7 @@ static int zram_bvec_write_partial(struct zram *zram, struct bio_vec *bvec,
 	if (!page)
 		return -ENOMEM;
 
-	ret = zram_read_page(zram, page, index, bio);
+	ret = zram_read_page(zram, page, index, NULL);
 	if (!ret) {
 		void *src = kmap_atomic(bvec->bv_page);
 		void *dst = kmap_atomic(page);
