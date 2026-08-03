@@ -27,6 +27,10 @@ DECLARE_HOOK(android_vh_set_memory_rw,
 	TP_PROTO(unsigned long addr, int nr_pages),
 	TP_ARGS(addr, nr_pages));
 
+DECLARE_HOOK(android_vh_mem_cgroup_handle_over_high,
+	TP_PROTO(bool *record_psi),
+	TP_ARGS(record_psi));
+
 #endif /* _TRACE_HOOK_MEMORY_H */
 /* This part must be outside protection */
 #include <trace/define_trace.h>
