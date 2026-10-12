@@ -13,6 +13,7 @@
 #include <linux/device.h>
 #include <linux/of.h>
 #include <linux/slab.h>
+#include <linux/spinlock.h>
 #include <linux/string.h>
 #include <linux/sched/topology.h>
 #include <linux/cpuset.h>
@@ -63,16 +64,74 @@ void topology_set_cpu_scale(unsigned int cpu, unsigned long capacity)
 }
 
 DEFINE_PER_CPU(unsigned long, thermal_pressure);
+static DEFINE_PER_CPU(unsigned long, cooling_thermal_pressure);
+static DEFINE_PER_CPU(unsigned long, hw_thermal_pressure);
+static DEFINE_RAW_SPINLOCK(thermal_pressure_lock);
+
+static void update_thermal_pressure_locked(const struct cpumask *cpus)
+{
+	int cpu;
+
+	for_each_cpu(cpu, cpus) {
+		unsigned long th_pressure = max(
+			per_cpu(cooling_thermal_pressure, cpu),
+			per_cpu(hw_thermal_pressure, cpu));
+
+		WRITE_ONCE(per_cpu(thermal_pressure, cpu), th_pressure);
+	}
+}
 
 void topology_set_thermal_pressure(const struct cpumask *cpus,
 			       unsigned long th_pressure)
 {
+	unsigned long flags;
 	int cpu;
 
+	raw_spin_lock_irqsave(&thermal_pressure_lock, flags);
 	for_each_cpu(cpu, cpus)
-		WRITE_ONCE(per_cpu(thermal_pressure, cpu), th_pressure);
+		per_cpu(cooling_thermal_pressure, cpu) = th_pressure;
+	update_thermal_pressure_locked(cpus);
+	raw_spin_unlock_irqrestore(&thermal_pressure_lock, flags);
 }
 EXPORT_SYMBOL_GPL(topology_set_thermal_pressure);
+
+#if !defined(CONFIG_SCHED_WALT) && defined(CONFIG_SCHED_THERMAL_PRESSURE)
+void sched_update_cpu_freq_min_max(const cpumask_t *cpus, u32 fmin, u32 fmax)
+{
+	int cpu;
+	unsigned long flags;
+	unsigned long max_freq = 0;
+	unsigned long max_capacity, capacity, th_pressure = 0;
+
+	if (!cpus)
+		return;
+
+	cpu = cpumask_first(cpus);
+	if (cpu >= nr_cpu_ids)
+		return;
+
+	max_freq = per_cpu(max_cpu_freq, cpu);
+	if (!max_freq) {
+		struct cpufreq_policy *policy = cpufreq_cpu_get_raw(cpu);
+		if (policy)
+			max_freq = policy->cpuinfo.max_freq;
+	}
+
+	if (max_freq && fmax && fmax < max_freq) {
+		max_capacity = arch_scale_cpu_capacity(NULL, cpu);
+		capacity = (fmax * max_capacity) / max_freq;
+		if (capacity < max_capacity)
+			th_pressure = max_capacity - capacity;
+	}
+
+	raw_spin_lock_irqsave(&thermal_pressure_lock, flags);
+	for_each_cpu(cpu, cpus)
+		per_cpu(hw_thermal_pressure, cpu) = th_pressure;
+	update_thermal_pressure_locked(cpus);
+	raw_spin_unlock_irqrestore(&thermal_pressure_lock, flags);
+}
+EXPORT_SYMBOL_GPL(sched_update_cpu_freq_min_max);
+#endif
 
 static ssize_t cpu_capacity_show(struct device *dev,
 				 struct device_attribute *attr,
