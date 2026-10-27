@@ -744,6 +744,11 @@ struct power_supply {
 #ifdef CONFIG_THERMAL
 	struct thermal_zone_device *tzd;
 	struct thermal_cooling_device *tcd;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	bool thermal_remove;
+	int saved_charge_cntl_limit;
+	int saved_dc_thermal_level;
+#endif
 #endif
 
 #ifdef CONFIG_LEDS_TRIGGERS
