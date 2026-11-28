@@ -446,11 +446,16 @@ static int cpufreq_set_cur_state(struct thermal_cooling_device *cdev,
 
 	/* Update thermal pressure in case of maximum frequency capping */
 	{
-		struct cpumask *cpus = cpufreq_cdev->policy->cpus;
-		unsigned long max_capacity = arch_scale_cpu_capacity(NULL, cpumask_first(cpus));
-		unsigned long capacity = (clip_freq * max_capacity) / cpufreq_cdev->policy->cpuinfo.max_freq;
+		struct cpumask *cpus = cpufreq_cdev->policy->related_cpus;
+		unsigned int cpu = cpumask_first(cpus);
 
-		arch_set_thermal_pressure(cpus, max_capacity - min(capacity, max_capacity));
+		if (cpu < nr_cpu_ids && cpufreq_cdev->policy->cpuinfo.max_freq) {
+			unsigned long max_capacity = arch_scale_cpu_capacity(NULL, cpu);
+			unsigned long capacity = (clip_freq * max_capacity) /
+						 cpufreq_cdev->policy->cpuinfo.max_freq;
+
+			arch_set_thermal_pressure(cpus, max_capacity - min(capacity, max_capacity));
+		}
 	}
 
 	/* Check if the device has a platform mitigation function that
