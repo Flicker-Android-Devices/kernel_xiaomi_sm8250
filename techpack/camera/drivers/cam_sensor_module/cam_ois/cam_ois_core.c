@@ -15,6 +15,14 @@
 #include "cam_res_mgr_api.h"
 #include "cam_common_util.h"
 #include "cam_packet_util.h"
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+#include <linux/vmalloc.h>
+#include "Lc898128.h"
+#include "Sem1215.h"
+
+static int oisfwctrl;
+module_param(oisfwctrl, int, 0644);
+#endif
 
 int32_t cam_ois_construct_default_power_setting(
 	struct cam_sensor_power_ctrl_t *power_info)
@@ -848,6 +856,208 @@ release_firmware:
 	return rc;
 }
 
+static int cam_lc898128_ois_fw_download(struct cam_ois_ctrl_t *o_ctrl,
+					uint32_t FwChecksum,
+					uint32_t FwChecksumSize,
+					uint8_t FwVersion)
+{
+	int32_t rc = 0;
+	uint8_t ans = 0;
+
+	if (!o_ctrl) {
+		CAM_ERR(CAM_OIS, "Invalid Args");
+		return -EINVAL;
+	}
+
+	if (!CheckFwValid(o_ctrl, FwVersion)) {
+		CAM_ERR(CAM_OIS, "firmware is invalid, updating");
+		ans = DrvOffAdj(o_ctrl);
+		if (ans != 0)
+			return ans;
+
+		ans = CoreResetwithoutMC128(o_ctrl);
+		if (ans != 0)
+			return ans;
+
+		ans = Mat2ReWrite(o_ctrl);
+		if (ans != 0 && ans != 1)
+			return ans;
+
+		ans = PmemUpdate128(o_ctrl, 1);
+		if (ans != 0)
+			return ans;
+
+		if (UnlockCodeSet(o_ctrl) != 0)
+			return 0x33;
+
+		WritePermission(o_ctrl);
+
+		AddtionalUnlockCodeSet(o_ctrl);
+
+		ans = EraseUserMat128(o_ctrl, 0, 10);
+		if (ans != 0) {
+			if (UnlockCodeClear(o_ctrl) != 0)
+				return 0x32;
+			else
+				return ans;
+		}
+
+#if (SELECT_VENDOR == 0x01)
+		ans = ProgramFlash128_LongBurst(o_ctrl);
+#else
+		ans = ProgramFlash128_Standard(o_ctrl);
+#endif
+		if (ans != 0) {
+			if (UnlockCodeClear(o_ctrl) != 0)
+				return 0x43;
+			else
+				return ans;
+		}
+
+		if (UnlockCodeClear(o_ctrl) != 0)
+			return 0x43;
+
+		ans = MatVerify(o_ctrl, FwChecksum, FwChecksumSize);
+		if (ans != 0)
+			CAM_ERR(CAM_OIS, "MatVerify fail %d", ans);
+	} else {
+		CAM_ERR(CAM_OIS, "firmware is valid, skip updating");
+	}
+
+	return rc;
+}
+
+static int cam_sem1215_ois_fw_download(struct cam_ois_ctrl_t *o_ctrl)
+{
+	uint8_t txdata[TX_BUFFER_SIZE];
+	uint8_t rxdata[RX_BUFFER_SIZE];
+	uint16_t txBuffSize;
+	uint16_t i, chkIdx, idx = 0;
+	uint16_t check_sum;
+	uint32_t updated_ver, new_fw_ver, current_fw_ver;
+	char *fw_name_prog = NULL;
+	char name_prog[32] = { 0 };
+	uint8_t *chkBuff = vmalloc(APP_FW_SIZE);
+	uint8_t *fw_data = vmalloc(APP_FW_SIZE);
+	int32_t rc = 0;
+
+	if (!chkBuff || !fw_data) {
+		vfree(chkBuff);
+		vfree(fw_data);
+		return -ENOMEM;
+	}
+
+	/* Get FW Ver from Binary File */
+	snprintf(name_prog, 32, "%s.prog", o_ctrl->ois_name);
+	fw_name_prog = name_prog;
+	load_fw_buff(o_ctrl, fw_name_prog, fw_data, APP_FW_SIZE);
+	new_fw_ver =
+		*(uint32_t *)&fw_data[APP_FW_SIZE - 12]; /* 0x7FF4 ~ 0x7FF7 */
+
+	I2C_Read_Data(o_ctrl, REG_APP_VER, 4, rxdata);
+	current_fw_ver = *(uint32_t *)rxdata;
+	CAM_DBG(CAM_OIS, "[current_fw_ver] = %d,[new_fw_ver] = %d",
+		current_fw_ver, new_fw_ver);
+
+	if ((current_fw_ver == new_fw_ver) && (oisfwctrl == 0)) {
+		vfree(chkBuff);
+		vfree(fw_data);
+		return rc;
+	}
+
+	/* If have FW app, Turnoff OIS and AF */
+	if (current_fw_ver != 0) {
+		/* Read REG_OIS_STS */
+		I2C_Read_Data(o_ctrl, REG_OIS_STS, 1, rxdata);
+		if (rxdata[0] != STATE_READY) {
+			/* Set OIS_OFF */
+			txdata[0] = OIS_OFF;
+			I2C_Write_Data(o_ctrl, REG_OIS_CTRL, 1, txdata, 0);
+		}
+		/* Read REG_AF_STS */
+		I2C_Read_Data(o_ctrl, REG_AF_STS, 1, rxdata);
+		if (rxdata[0] != STATE_READY) {
+			/* Set AF_OFF */
+			txdata[0] = AF_OFF;
+			I2C_Write_Data(o_ctrl, REG_AF_CTRL, 1, txdata, 0);
+		}
+	}
+
+	/* PAYLOAD_LEN = Size Bytes, FW_UPEN = TRUE */
+	txBuffSize = TX_SIZE_256_BYTE;
+	switch (txBuffSize) {
+	case TX_SIZE_32_BYTE:
+		txdata[0] = FWUP_CTRL_32_SET;
+		break;
+	case TX_SIZE_64_BYTE:
+		txdata[0] = FWUP_CTRL_64_SET;
+		break;
+	case TX_SIZE_128_BYTE:
+		txdata[0] = FWUP_CTRL_128_SET;
+		break;
+	case TX_SIZE_256_BYTE:
+		txdata[0] = FWUP_CTRL_256_SET;
+		break;
+	default:
+		break;
+	}
+	/* Set FW Update Ctrl Reg */
+	I2C_Write_Data(o_ctrl, REG_FWUP_CTRL, 1, txdata, 0);
+
+	msleep(60);
+	check_sum = 0;
+
+	for (i = 0; i < (APP_FW_SIZE / txBuffSize); i++) {
+		CAM_DBG(CAM_OIS, "Write [REG_DATA_BUF] i = %d", i);
+		memcpy(&chkBuff[txBuffSize * i], &fw_data[idx], txBuffSize);
+		for (chkIdx = 0; chkIdx < txBuffSize; chkIdx += 2) {
+			check_sum += ((chkBuff[chkIdx + 1 + (txBuffSize * i)]
+				       << 8) |
+				      chkBuff[chkIdx + (txBuffSize * i)]);
+		}
+		memcpy(txdata, &fw_data[idx], txBuffSize);
+		I2C_Write_Data(o_ctrl, REG_DATA_BUF, txBuffSize, txdata, 0);
+		idx += txBuffSize;
+		msleep(20);
+	}
+
+	vfree(chkBuff);
+	vfree(fw_data);
+
+	*(uint16_t *)txdata = check_sum;
+	I2C_Write_Data(o_ctrl, REG_FWUP_CHKSUM, 2, txdata, 0);
+	msleep(200);
+
+	I2C_Read_Data(o_ctrl, REG_FWUP_CHKSUM, 2, rxdata);
+	CAM_DBG(CAM_OIS, "[REG_FWUP_CHKSUM] = 0x%x,0x%x", rxdata[0],
+		rxdata[1]);
+
+	I2C_Read_Data(o_ctrl, REG_FWUP_ERR, 1, rxdata);
+	CAM_DBG(CAM_OIS, "[REG_FWUP_ERR] = 0x%x", rxdata[0]);
+
+	if (rxdata[0] != NO_ERROR) {
+		CAM_ERR(CAM_OIS, "[Error] : FW Update != NO_ERROR");
+		return rc;
+	}
+
+	txdata[0] = RESET_REQ;
+	I2C_Write_Data(o_ctrl, REG_FWUP_CTRL, 1, txdata, 0);
+	msleep(200);
+
+	I2C_Read_Data(o_ctrl, REG_APP_VER, 4, rxdata);
+	updated_ver = *(uint32_t *)rxdata;
+	CAM_DBG(CAM_OIS, "[updated_ver] = %d,[new_fw_ver] = %d", updated_ver,
+		new_fw_ver);
+
+	if (updated_ver != new_fw_ver) {
+		CAM_ERR(CAM_OIS, "[Error]: updated_ver != new_fw_ver");
+		return rc;
+	}
+	CAM_DBG(CAM_OIS, "FW Update Success.");
+
+	return rc;
+}
+
 #ifdef ENABLE_OIS_EIS
 static int cam_ois_get_data(struct cam_ois_ctrl_t *o_ctrl,
 		struct cam_packet *csl_packet)
@@ -953,6 +1163,94 @@ static int cam_ois_get_data(struct cam_ois_ctrl_t *o_ctrl,
 
 	return rc;
 }
+
+#ifdef CONFIG_CAMERA_CAS
+static int cam_tele_ois_get_data(struct cam_ois_ctrl_t *o_ctrl,
+				 struct cam_packet *csl_packet)
+{
+	struct cam_buf_io_cfg *io_cfg;
+	uint32_t i = 0;
+	int rc = 0;
+	uintptr_t buf_addr;
+	size_t buf_size;
+	uint8_t *read_buffer;
+	uint32_t num_data = sizeof(o_ctrl->ois_tele_data.data);
+	struct timespec64 ts64;
+	cycles_t t_now;
+	uint64_t boottime64;
+
+	memset(&o_ctrl->ois_tele_data, 0, sizeof(struct ois_tele_data_eis_t));
+	get_monotonic_boottime64(&ts64);
+	t_now = get_cycles();
+	boottime64 = (uint64_t)((ts64.tv_sec * 1000000000) + ts64.tv_nsec);
+
+	rc = camera_io_dev_read_seq(&(o_ctrl->io_master_info),
+				    OIS_TELE_DATA_ADDR,
+				    o_ctrl->ois_tele_data.data,
+				    CAMERA_SENSOR_I2C_TYPE_WORD,
+				    CAMERA_SENSOR_I2C_TYPE_BYTE, num_data);
+	o_ctrl->ois_tele_data.data_timestamp =
+		(uint64_t)(t_now * 10000 / 192); //< QTimer Freq = 19.2 MHz
+
+	if (rc < 0) {
+		CAM_ERR(CAM_OIS, "read failed");
+	} else {
+		CAM_DBG(CAM_OIS,
+			"ois_data count=%d,data_timestamp=%llu,boottime64=%llu,t_now=%llu",
+			o_ctrl->ois_tele_data.data[0],
+			o_ctrl->ois_tele_data.data_timestamp, boottime64,
+			t_now);
+	}
+
+	io_cfg = (struct cam_buf_io_cfg *)((uint8_t *)&csl_packet->payload +
+					   csl_packet->io_configs_offset);
+
+	CAM_DBG(CAM_OIS,
+		"number of IO configs: %d:", csl_packet->num_io_configs);
+
+	for (i = 0; i < csl_packet->num_io_configs; i++) {
+		CAM_DBG(CAM_OIS, "Direction: %d:", io_cfg->direction);
+		if (io_cfg->direction == CAM_BUF_OUTPUT) {
+			rc = cam_mem_get_cpu_buf(io_cfg->mem_handle[0],
+						 &buf_addr, &buf_size);
+			if (rc) {
+				CAM_ERR(CAM_OIS, "Fail in get buffer: %d", rc);
+				return rc;
+			}
+
+			CAM_DBG(CAM_OIS, "buf_addr : %pK, buf_size : %zu\n",
+				(void *)buf_addr, buf_size);
+
+			read_buffer = (uint8_t *)buf_addr;
+			if (!read_buffer) {
+				CAM_ERR(CAM_OIS, "invalid buffer to copy data");
+				cam_mem_put_cpu_buf(io_cfg->mem_handle[0]);
+				rc = -EINVAL;
+				return rc;
+			}
+			read_buffer += io_cfg->offsets[0];
+
+			if (buf_size != sizeof(struct ois_tele_data_eis_t)) {
+				CAM_ERR(CAM_OIS,
+					"failed to copy, Invalid size");
+				cam_mem_put_cpu_buf(io_cfg->mem_handle[0]);
+				rc = -EINVAL;
+				return rc;
+			}
+
+			CAM_DBG(CAM_OIS, "copy the data, len:%d", num_data);
+			memcpy(read_buffer, &o_ctrl->ois_tele_data,
+			       sizeof(struct ois_tele_data_eis_t));
+			cam_mem_put_cpu_buf(io_cfg->mem_handle[0]);
+		} else {
+			CAM_ERR(CAM_OIS, "Invalid direction");
+			rc = -EINVAL;
+		}
+	}
+
+	return rc;
+}
+#endif /* CONFIG_CAMERA_CAS */
 #endif
 #endif
 
@@ -1187,7 +1485,27 @@ static int cam_ois_pkt_parse(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 		}
 
 		if (o_ctrl->ois_fw_flag) {
-			if (o_ctrl->opcode.is_addr_indata) {
+			CAM_DBG(CAM_OIS, "is_addr_indata = %d",
+				o_ctrl->opcode.is_addr_indata);
+			if (121 == o_ctrl->opcode.is_addr_indata) {
+				CAM_DBG(CAM_OIS,
+					"apply sem1215 ois_fw settings begin.");
+				rc = cam_sem1215_ois_fw_download(o_ctrl);
+				CAM_DBG(CAM_OIS,
+					"apply sem1215 ois_fw settings done.");
+			} else if (128 == o_ctrl->opcode.is_addr_indata) {
+				uint32_t fw_checksum =
+					o_ctrl->opcode.fwchecksum;
+				uint32_t fw_checksum_size =
+					o_ctrl->opcode.fwchecksumsize;
+				uint8_t fw_version = o_ctrl->opcode.fwversion;
+
+				CAM_DBG(CAM_OIS,
+					"apply lc898128 ois_fw settings");
+				rc = cam_lc898128_ois_fw_download(
+					o_ctrl, fw_checksum, fw_checksum_size,
+					fw_version);
+			} else if (1 == o_ctrl->opcode.is_addr_indata) {
 				CAM_DBG(CAM_OIS,
 					"apply lc898124 ois_fw settings");
 				rc = cam_lc898124_ois_fw_download(o_ctrl);
@@ -1382,6 +1700,24 @@ static int cam_ois_pkt_parse(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 			return rc;
 		}
 		break;
+#ifdef CONFIG_CAMERA_CAS
+	case CAM_OIS_PACKET_OPCODE_TELEOIS_GETDATA:
+		if (o_ctrl->cam_ois_state < CAM_OIS_CONFIG) {
+			rc = -EINVAL;
+			CAM_ERR(CAM_OIS,
+				"Not in right state to control OIS: %d",
+				o_ctrl->cam_ois_state);
+			cam_mem_put_cpu_buf(dev_config.packet_handle);
+			return rc;
+		}
+		rc = cam_tele_ois_get_data(o_ctrl, csl_packet);
+		if (rc < 0) {
+			CAM_ERR(CAM_OIS, "Fail ois_get_data: rc: %d", rc);
+			cam_mem_put_cpu_buf(dev_config.packet_handle);
+			return rc;
+		}
+		break;
+#endif /* CONFIG_CAMERA_CAS */
 #endif
 #endif
 	default:

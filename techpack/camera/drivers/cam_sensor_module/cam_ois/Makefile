@@ -12,3 +12,6 @@ ccflags-y += -I$(srctree)/techpack/camera/drivers/cam_smmu
 ccflags-y += -I$(srctree)/techpack/camera/drivers/cam_core/
 
 obj-$(CONFIG_SPECTRA_CAMERA) += cam_ois_dev.o cam_ois_core.o cam_ois_soc.o
+ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+obj-$(CONFIG_SPECTRA_CAMERA) += Lc898128.o Sem1215.o
+endif

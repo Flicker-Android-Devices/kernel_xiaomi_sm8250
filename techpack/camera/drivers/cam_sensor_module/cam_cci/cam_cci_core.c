@@ -599,12 +599,16 @@ static int32_t cam_cci_calc_cmd_len(struct cci_device *cci_dev,
 	struct cam_cci_ctrl *c_ctrl, uint32_t cmd_size,
 	 struct cam_sensor_i2c_reg_array *i2c_cmd, uint32_t *pack)
 {
+#if !defined(CONFIG_TARGET_PRODUCT_XIAOMI) || !defined(CONFIG_CAMERA_NONEDXO)
 	uint8_t i;
+#endif
 	uint32_t len = 0;
 	uint8_t data_len = 0, addr_len = 0;
 	uint8_t pack_max_len;
 	struct cam_sensor_i2c_reg_setting *msg;
+#if !defined(CONFIG_TARGET_PRODUCT_XIAOMI) || !defined(CONFIG_CAMERA_NONEDXO)
 	struct cam_sensor_i2c_reg_array *cmd = i2c_cmd;
+#endif
 	uint32_t size = cmd_size;
 
 	if (!cci_dev || !c_ctrl) {
@@ -627,6 +631,7 @@ static int32_t cam_cci_calc_cmd_len(struct cci_device *cci_dev,
 		pack_max_len = size < (cci_dev->payload_size-len) ?
 			size : (cci_dev->payload_size-len);
 #ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+#ifndef CONFIG_CAMERA_NONEDXO
 		if ((!c_ctrl->cci_info->disable_optmz) &&
 			(!disable_optmz)) {
 			CAM_DBG(CAM_CCI,
@@ -651,6 +656,7 @@ static int32_t cam_cci_calc_cmd_len(struct cci_device *cci_dev,
 				cmd++;
 			}
 		}
+#endif
 #else
 		for (i = 0; i < pack_max_len;) {
 			if (cmd->delay || ((cmd - i2c_cmd) >= (cmd_size - 1)))
