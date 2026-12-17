@@ -111,7 +111,8 @@ ifeq ($(CONFIG_BUILD_ARM64_DT_OVERLAY),y)
                 elish-sm8250-overlay.dtbo \
                 psyche-sm8250-overlay.dtbo \
                 munch-sm8250-overlay.dtbo \
-                dagu-sm8250-overlay.dtbo
+                dagu-sm8250-overlay.dtbo \
+                pipa-sm8250-overlay.dtbo
 
 kona-cdp-overlay.dtbo-base := kona.dtb kona-v2.dtb kona-v2.1.dtb
 kona-cdp-lcd-overlay.dtbo-base := kona.dtb kona-v2.dtb kona-v2.1.dtb
@@ -139,6 +140,7 @@ elish-sm8250-overlay.dtbo-base := kona.dtb kona-v2.dtb kona-v2.1.dtb
 psyche-sm8250-overlay.dtbo-base := kona.dtb kona-v2.dtb kona-v2.1.dtb
 munch-sm8250-overlay.dtbo-base := kona.dtb kona-v2.dtb kona-v2.1.dtb
 dagu-sm8250-overlay.dtbo-base := kona.dtb kona-v2.dtb kona-v2.1.dtb
+pipa-sm8250-overlay.dtbo-base := kona.dtb kona-v2.dtb kona-v2.1.dtb
 else
 dtb-$(CONFIG_ARCH_KONA) += kona-rumi.dtb \
         kona-mtp.dtb \
