@@ -4,6 +4,9 @@
  * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+#define DEBUG
+#endif
 #include <linux/module.h>
 #include <linux/slab.h>
 #include <linux/platform_device.h>
@@ -1982,6 +1985,18 @@ static int wcd938x_get_logical_addr(struct swr_device *swr_dev)
 	uint8_t devnum = 0;
 	int num_retry = NUM_ATTEMPTS;
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	do {
+		ret = swr_get_logical_dev_num(swr_dev, swr_dev->addr, &devnum);
+		if (ret) {
+			dev_err(&swr_dev->dev,
+				"%s get devnum %d for dev addr %llx failed\n",
+				__func__, devnum, swr_dev->addr);
+			/* retry after 1ms */
+			usleep_range(1000, 1010);
+		}
+	} while (ret && --num_retry);
+#else
 	do {
 		/* retry after 1ms */
 		usleep_range(1000, 1010);
@@ -1991,6 +2006,7 @@ static int wcd938x_get_logical_addr(struct swr_device *swr_dev)
 		dev_err(&swr_dev->dev,
 			"%s get devnum %d for dev addr %llx failed\n",
 			__func__, devnum, swr_dev->addr);
+#endif
 	swr_dev->dev_num = devnum;
 	return 0;
 }
@@ -2561,7 +2577,11 @@ static const struct soc_enum rx_hph_mode_mux_enum =
 			    rx_hph_mode_mux_text);
 
 static const struct snd_kcontrol_new wcd9380_snd_controls[] = {
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	SOC_ENUM_EXT("EAR PA Gain", wcd938x_ear_pa_gain_enum,
+#else
 	SOC_ENUM_EXT("EAR PA GAIN", wcd938x_ear_pa_gain_enum,
+#endif
 		wcd938x_ear_pa_gain_get, wcd938x_ear_pa_gain_put),
 
 	SOC_ENUM_EXT("RX HPH Mode", rx_hph_mode_mux_enum_wcd9380,
@@ -2578,6 +2598,11 @@ static const struct snd_kcontrol_new wcd9380_snd_controls[] = {
 };
 
 static const struct snd_kcontrol_new wcd9385_snd_controls[] = {
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	SOC_ENUM_EXT("EAR PA Gain", wcd938x_ear_pa_gain_enum,
+		wcd938x_ear_pa_gain_get, wcd938x_ear_pa_gain_put),
+#endif
+
 	SOC_ENUM_EXT("RX HPH Mode", rx_hph_mode_mux_enum,
 		wcd938x_rx_hph_mode_get, wcd938x_rx_hph_mode_put),
 
@@ -2602,8 +2627,13 @@ static const struct snd_kcontrol_new wcd938x_snd_controls[] = {
 	SOC_SINGLE_EXT("ADC2_BCS Disable", SND_SOC_NOPM, 0, 1, 0,
 		wcd938x_bcs_get, wcd938x_bcs_put),
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	SOC_SINGLE_TLV("HPHL Volume", WCD938X_HPH_L_EN, 0, 24, 1, line_gain),
+	SOC_SINGLE_TLV("HPHR Volume", WCD938X_HPH_R_EN, 0, 24, 1, line_gain),
+#else
 	SOC_SINGLE_TLV("HPHL Volume", WCD938X_HPH_L_EN, 0, 20, 1, line_gain),
 	SOC_SINGLE_TLV("HPHR Volume", WCD938X_HPH_R_EN, 0, 20, 1, line_gain),
+#endif
 	SOC_SINGLE_TLV("ADC1 Volume", WCD938X_ANA_TX_CH1, 0, 20, 0,
 			analog_gain),
 	SOC_SINGLE_TLV("ADC2 Volume", WCD938X_ANA_TX_CH2, 0, 20, 0,
@@ -3390,6 +3420,7 @@ static int wcd938x_soc_codec_probe(struct snd_soc_component *component)
 		}
 	}
 	wcd938x->dev_up = true;
+
 	return ret;
 
 err_hwdep:

@@ -938,8 +938,13 @@ static int rx_macro_set_prim_interpolator_rate(struct snd_soc_dai *dai,
 					     0x80 * j;
 				pr_debug("%s: AIF_PB DAI(%d) connected to INT%u_1\n",
 					  __func__, dai->id, j);
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+				pr_debug("%s: set INT%u_1 sample rate to %u, rate_reg=%d\n",
+					__func__, j, sample_rate, rate_reg_val);
+#else
 				pr_debug("%s: set INT%u_1 sample rate to %u\n",
 					__func__, j, sample_rate);
+#endif
 				/* sample_rate is in Hz */
 				snd_soc_component_update_bits(component,
 						int_fs_reg,
@@ -1128,9 +1133,15 @@ static int rx_macro_get_channel_map(struct snd_soc_dai *dai,
 			ch_mask = 0x1;
 		*rx_slot = ch_mask;
 		*rx_num = rx_priv->active_ch_cnt[dai->id];
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+		dev_err(rx_priv->dev,
+			"%s: dai->id:%d(%s) ch_mask:0x%x active_ch_cnt:%d active_mask: 0x%lx\n",
+			__func__, dai->id, dai->name, *rx_slot, *rx_num, rx_priv->active_ch_mask[dai->id]);
+#else
 		dev_dbg(rx_priv->dev,
 			"%s: dai->id:%d, ch_mask:0x%x, active_ch_cnt:%d active_mask: 0x%lx\n",
 			__func__, dai->id, *rx_slot, *rx_num, rx_priv->active_ch_mask[dai->id]);
+#endif
 		break;
 	case RX_MACRO_AIF_ECHO:
 		val = snd_soc_component_read32(component,
@@ -2156,8 +2167,13 @@ static int rx_macro_mux_put(struct snd_kcontrol *kcontrol,
 	}
 	rx_priv->rx_port_value[widget->shift] = rx_port_value;
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	dev_err(rx_dev, "%s: name:%s mux input:%d mux output:%d aif_rst: %d\n",
+		__func__, widget->name, rx_port_value, widget->shift, aif_rst);
+#else
 	dev_dbg(rx_dev, "%s: mux input: %d, mux output: %d, aif_rst: %d\n",
 		__func__, rx_port_value, widget->shift, aif_rst);
+#endif
 
 	switch (rx_port_value) {
 	case 0:
@@ -2674,6 +2690,9 @@ static int rx_macro_enable_interp_clk(struct snd_soc_component *component,
 			snd_soc_component_update_bits(component, main_reg,
 						0x40, 0x00);
 			/* Reset rate to 48K*/
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+			dev_dbg(component->dev, "%s: reset rate to 48k\n", __func__);
+#endif
 			snd_soc_component_update_bits(component, main_reg,
 						0x0F, 0x04);
 			snd_soc_component_update_bits(component, rx_cfg2_reg,

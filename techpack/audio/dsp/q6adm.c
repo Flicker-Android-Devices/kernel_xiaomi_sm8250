@@ -51,6 +51,10 @@ enum adm_cal_status {
 	ADM_STATUS_MAX,
 };
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+static bool is_usb_timeout;
+static bool close_usb;
+#endif
 struct adm_copp {
 
 	atomic_t id[AFE_MAX_PORTS][MAX_COPPS_PER_PORT];
@@ -283,9 +287,15 @@ static int adm_get_copp_id(int port_idx, int copp_idx)
 	return atomic_read(&this_adm.copp.id[port_idx][copp_idx]);
 }
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+static int adm_get_idx_if_copp_exists(int port_idx, int topology, int mode,
+				 int rate, int bit_width, int app_type,
+				 int session_type, int channel_mode)
+#else
 static int adm_get_idx_if_copp_exists(int port_idx, int topology, int mode,
 				 int rate, int bit_width, int app_type,
 				 int session_type)
+#endif
 {
 	int idx;
 
@@ -303,7 +313,13 @@ static int adm_get_idx_if_copp_exists(int port_idx, int topology, int mode,
 			atomic_read(
 				&this_adm.copp.session_type[port_idx][idx])) &&
 		    (app_type ==
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+			atomic_read(&this_adm.copp.app_type[port_idx][idx])) &&
+		    (channel_mode ==
+			atomic_read(&this_adm.copp.channels[port_idx][idx])))
+#else
 			atomic_read(&this_adm.copp.app_type[port_idx][idx])))
+#endif
 			return idx;
 	return -EINVAL;
 }
@@ -935,6 +951,91 @@ int adm_apr_send_pkt(void *data, wait_queue_head_t *wait,
 	mutex_unlock(&this_adm.adm_apr_lock);
 	return ret;
 }
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+EXPORT_SYMBOL(adm_apr_send_pkt);
+#endif
+
+#ifdef CONFIG_MSM_CSPL
+int crus_adm_set_params(int port_id, int copp_idx, uint32_t module_id,
+			 uint32_t param_id, char *params,
+			 uint32_t params_length)
+{
+	struct param_hdr_v3 param_hdr;
+	int port_idx = -1;
+	int rc  = 0;
+
+	pr_info("[CSPL] %s: config: port_idx %d copp_idx  %d module 0x%d, len=%d\n",
+			__func__, port_idx, copp_idx,module_id, params_length);
+
+	port_id = q6audio_convert_virtual_to_portid(port_id);
+	port_idx = adm_validate_and_get_port_index(port_id);
+
+	if (port_idx < 0) {
+		pr_err("[CSPL] %s: Invalid port_id %#x\n", __func__, port_id);
+		goto fail_cmd;
+	}
+
+	if (copp_idx < 0 || copp_idx >= MAX_COPPS_PER_PORT) {
+		pr_err("[CSPL] %s: Invalid copp_num: %d\n", __func__, copp_idx);
+		goto fail_cmd;
+	}
+
+	memset(&param_hdr, 0, sizeof(param_hdr));
+
+	param_hdr.module_id = module_id;
+	param_hdr.instance_id = INSTANCE_ID_0;
+	param_hdr.param_id = param_id;
+	param_hdr.param_size = params_length;
+
+	atomic_set(&this_adm.copp.stat[port_idx][copp_idx], -1);
+
+	pr_info("[CSPL] %s: config: port_idx %d copp_idx  %d copp SR %d, len=%d\n",
+			__func__, port_idx, copp_idx,
+			atomic_read(&this_adm.copp.rate[port_idx][copp_idx]),
+			params_length);
+
+	rc = adm_pack_and_set_one_pp_param(port_id, copp_idx, param_hdr,
+					   (uint8_t *) params);
+	if (rc)
+		pr_err("%s: Failed to set media format configuration data, err %d\n",
+		       __func__, rc);
+
+fail_cmd:
+	return 0;
+}
+EXPORT_SYMBOL(crus_adm_set_params);
+
+int crus_adm_get_params(int port_id, int copp_idx, uint32_t module_id,
+			uint32_t param_id, char *params,
+			uint32_t params_length, uint32_t client_id)
+{
+	int ret = 0;
+	struct param_hdr_v3 param_hdr;
+
+	pr_info("[CSPL] %s: Enter, port_id %d, copp_idx %d, len= %d\n",
+		__func__, port_id, copp_idx, params_length);
+
+	memset(&param_hdr, 0, sizeof(param_hdr));
+	param_hdr.module_id = module_id;
+	param_hdr.instance_id = INSTANCE_ID_0;
+	param_hdr.param_id = param_id;
+	param_hdr.param_size = params_length;
+	ret = adm_get_pp_params(port_id, copp_idx,
+				client_id, NULL, &param_hdr,
+				params);
+	if (ret) {
+		pr_err("%s: get parameters failed ret:%d\n", __func__, ret);
+		ret = -EINVAL;
+		goto done;
+	}
+
+done:
+	pr_debug("%s: Exit, ret = %d\n", __func__, ret);
+
+	return ret;
+}
+EXPORT_SYMBOL(crus_adm_get_params);
+#endif
 
 /*
  * With pre-packed data, only the opcode differes from V5 and V6.
@@ -1109,6 +1210,13 @@ int adm_get_pp_params(int port_id, int copp_idx, uint32_t client_id,
 	ret = adm_apr_send_pkt((uint32_t *) &adm_get_params,
 			&this_adm.copp.wait[port_idx][copp_idx],
 			port_idx, copp_idx, adm_get_params.apr_hdr.opcode);
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	if (ret) {
+		pr_err("%s: Get params APR send failed port = 0x%x ret %d\n",
+		       __func__, port_id, ret);
+		goto done;
+	}
+#endif
 
 	/* Copy data to caller if sent in band */
 	if (!returned_param_data) {
@@ -1136,6 +1244,9 @@ int adm_get_pp_params(int port_id, int copp_idx, uint32_t client_id,
 
 	memcpy(returned_param_data, &adm_get_parameters[idx + 1],
 	       returned_param_size_in_bytes);
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+done:
+#endif
 	return ret;
 }
 EXPORT_SYMBOL(adm_get_pp_params);
@@ -1630,8 +1741,13 @@ static int32_t adm_callback(struct apr_client_data *data, void *priv)
 			case ADM_CMD_DEVICE_CLOSE_V5:
 			case ADM_CMD_DEVICE_OPEN_V6:
 			case ADM_CMD_DEVICE_OPEN_V8:
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+				pr_debug("%s: Basic callback received, wake up.\n",
+					__func__);
+#else
 				pr_debug("%s: Basic callback received for 0x%x, wake up.\n",
 					__func__, payload[0]);
+#endif
 				atomic_set(&this_adm.copp.stat[port_idx]
 						[copp_idx], payload[1]);
 				wake_up(
@@ -1754,6 +1870,17 @@ static int32_t adm_callback(struct apr_client_data *data, void *priv)
 				   open->copp_id);
 			pr_debug("%s: coppid rxed=%d\n", __func__,
 				 open->copp_id);
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+			if (is_usb_timeout && (IDX_AFE_PORT_ID_USB_RX == port_idx)) {
+				pr_debug("%s:usb port need be closed\n", __func__);
+				close_usb = true;
+			}
+			if (close_usb && (IDX_AFE_PORT_ID_USB_RX != port_idx)) {
+				pr_debug("%s: enable usb port\n", __func__);
+				is_usb_timeout = false;
+			}
+#endif
+
 			wake_up(&this_adm.copp.wait[port_idx][copp_idx]);
 			}
 			break;
@@ -3033,12 +3160,27 @@ int adm_open(int port_id, int path, int rate, int channel_mode, int topology,
 	int param_size;
 	int num_ec_ref_rx_chans = this_adm.num_ec_ref_rx_chans;
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	pr_err("%s:port %#x path:%d rate:%d channel_mode:%d perf_mode:%d topology 0x%x bit_width %d \
+		app_type %d acdb_id %d session_type %d passthr_mode %d \n",
+			__func__, port_id, path, rate, channel_mode, perf_mode,
+				topology, bit_width, app_type, acdb_id, session_type, passthr_mode);
+#else
 	pr_debug("%s:port %#x path:%d rate:%d mode:%d perf_mode:%d,topo_id %d\n",
 		 __func__, port_id, path, rate, channel_mode, perf_mode,
 		 topology);
+#endif
 
 	port_id = q6audio_convert_virtual_to_portid(port_id);
 	port_idx = adm_validate_and_get_port_index(port_id);
+
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	if (is_usb_timeout && (AFE_PORT_ID_USB_RX == port_id)) {
+		pr_err("%s: USB RX timeout return\n", __func__);
+		return -EINVAL;
+	}
+#endif
+
 	if (port_idx < 0) {
 		pr_err("%s: Invalid port_id 0x%x\n", __func__, port_id);
 		return -EINVAL;
@@ -3106,9 +3248,19 @@ int adm_open(int port_id, int path, int rate, int channel_mode, int topology,
 				this_adm.ffecns_port_id);
 	}
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	if (topology == VPM_TX_VOICE_SMECNS_V2_COPP_TOPOLOGY ||
+	        topology == VPM_TX_VOICE_FLUENCE_SM_COPP_TOPOLOGY ||
+		topology == ADM_TOPOLOGY_ID_AUDIO_RX_FVSAM ||
+		topology == ADM_TOPOLOGY_ID_AUDIO_RX_MISE) {
+		pr_debug("%s: set channel_mode as 1 for topology=%d\n", __func__, topology);
+		channel_mode = 1;
+	}
+#else
 	if (topology == VPM_TX_VOICE_SMECNS_V2_COPP_TOPOLOGY ||
 	    topology == VPM_TX_VOICE_FLUENCE_SM_COPP_TOPOLOGY)
 		channel_mode = 1;
+#endif
 
 	/*
 	 * Routing driver reuses the same adm for streams with the same
@@ -3116,10 +3268,18 @@ int adm_open(int port_id, int path, int rate, int channel_mode, int topology,
 	 * This isn't allowed for ULL streams as per the DSP interface
 	 */
 	if (perf_mode != ULTRA_LOW_LATENCY_PCM_MODE)
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+		copp_idx = adm_get_idx_if_copp_exists(port_idx, topology,
+						      perf_mode,
+						      rate, bit_width,
+						      app_type, session_type,
+						      channel_mode);
+#else
 		copp_idx = adm_get_idx_if_copp_exists(port_idx, topology,
 						      perf_mode,
 						      rate, bit_width,
 						      app_type, session_type);
+#endif
 
 	if (copp_idx < 0) {
 		copp_idx = adm_get_next_available_copp(port_idx);
@@ -3317,6 +3477,11 @@ int adm_open(int port_id, int path, int rate, int channel_mode, int topology,
 			if (ret < 0) {
 				pr_err("%s: port_id: 0x%x for[0x%x] failed %d for open_v8\n",
 					__func__, tmp_port, port_id, ret);
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+				if (ret == -ETIMEDOUT && AFE_PORT_ID_USB_RX == port_id)
+					is_usb_timeout = true;
+				kfree(adm_params);
+#endif
 				return -EINVAL;
 			}
 			kfree(adm_params);
@@ -3410,6 +3575,10 @@ int adm_open(int port_id, int path, int rate, int channel_mode, int topology,
 			if (ret < 0) {
 				pr_err("%s: port_id: 0x%x for[0x%x] failed %d\n",
 					__func__, tmp_port, port_id, ret);
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+				if (ret == -ETIMEDOUT && AFE_PORT_ID_USB_RX == port_id)
+					is_usb_timeout = true;
+#endif
 				return -EINVAL;
 			}
 		}
@@ -3823,9 +3992,17 @@ int adm_close(int port_id, int perf_mode, int copp_idx)
 
 	int ret = 0, port_idx;
 	int copp_id = RESET_COPP_ID;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	int usb_copp_id = RESET_COPP_ID;
+	int usb_copp_idx = 0;
+	struct apr_hdr usb_close;
 
+	pr_err("%s: port_id=0x%x perf_mode: %d copp_idx: %d\n", __func__,
+		 port_id, perf_mode, copp_idx);
+#else
 	pr_debug("%s: port_id=0x%x perf_mode: %d copp_idx: %d\n", __func__,
 		 port_id, perf_mode, copp_idx);
+#endif
 
 	port_id = q6audio_convert_virtual_to_portid(port_id);
 	port_idx = adm_validate_and_get_port_index(port_id);
@@ -3889,6 +4066,58 @@ int adm_close(int port_id, int perf_mode, int copp_idx)
 			atomic_set(&this_adm.mem_map_handles[
 					ADM_MEM_MAP_INDEX_SOURCE_TRACKING], 0);
 		}
+
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+		if (close_usb) {
+			for (usb_copp_idx = 0; usb_copp_idx < 8; usb_copp_idx++) {
+				usb_copp_id = adm_get_copp_id(IDX_AFE_PORT_ID_USB_RX, usb_copp_idx);
+				if (usb_copp_id == RESET_COPP_ID)
+					continue;
+				pr_err("%s: usb_copp_id = %d\n", __func__, usb_copp_id);
+				usb_close.hdr_field = APR_HDR_FIELD(APR_MSG_TYPE_SEQ_CMD,
+								APR_HDR_LEN(APR_HDR_SIZE),
+								APR_PKT_VER);
+				usb_close.pkt_size = sizeof(usb_close);
+				usb_close.src_svc = APR_SVC_ADM;
+				usb_close.src_domain = APR_DOMAIN_APPS;
+				usb_close.src_port = AFE_PORT_ID_USB_RX;
+				usb_close.dest_svc = APR_SVC_ADM;
+				usb_close.dest_domain = APR_DOMAIN_ADSP;
+				usb_close.dest_port = usb_copp_id;
+				usb_close.token = IDX_AFE_PORT_ID_USB_RX << 16 | usb_copp_idx;
+				usb_close.opcode = ADM_CMD_DEVICE_CLOSE_V5;
+				atomic_set(&this_adm.copp.id[IDX_AFE_PORT_ID_USB_RX][usb_copp_idx],
+					   RESET_COPP_ID);
+				atomic_set(&this_adm.copp.cnt[IDX_AFE_PORT_ID_USB_RX][usb_copp_idx], 0);
+				atomic_set(&this_adm.copp.topology[IDX_AFE_PORT_ID_USB_RX][usb_copp_idx], 0);
+				atomic_set(&this_adm.copp.mode[IDX_AFE_PORT_ID_USB_RX][usb_copp_idx], 0);
+				atomic_set(&this_adm.copp.stat[IDX_AFE_PORT_ID_USB_RX][usb_copp_idx], -1);
+				atomic_set(&this_adm.copp.rate[IDX_AFE_PORT_ID_USB_RX][usb_copp_idx], 0);
+				atomic_set(&this_adm.copp.channels[IDX_AFE_PORT_ID_USB_RX][usb_copp_idx], 0);
+				atomic_set(&this_adm.copp.bit_width[IDX_AFE_PORT_ID_USB_RX][usb_copp_idx], 0);
+				atomic_set(&this_adm.copp.app_type[IDX_AFE_PORT_ID_USB_RX][usb_copp_idx], 0);
+				clear_bit(ADM_STATUS_CALIBRATION_REQUIRED,
+				(void *)&this_adm.copp.adm_status[IDX_AFE_PORT_ID_USB_RX][usb_copp_idx]);
+				ret = apr_send_pkt(this_adm.apr, (uint32_t *)&usb_close);
+				if (ret < 0) {
+					pr_err("%s: ADM close failed %d\n", __func__, ret);
+				} else {
+					pr_err("%s: ADM close ok %d\n", __func__, ret);
+				}
+			}
+
+			close_usb = false;
+			pr_err("%s: close_usb done \n", __func__);
+			if (AFE_PORT_ID_USB_RX == port_id) {
+				pr_err("%s: close_usb return \n", __func__);
+				if (perf_mode != ULTRA_LOW_LATENCY_PCM_MODE) {
+					pr_debug("%s: remove adm device from rtac\n", __func__);
+					rtac_remove_adm_device(port_id, copp_id);
+				}
+				return 0;
+			}
+		}
+#endif
 
 		close.hdr_field = APR_HDR_FIELD(APR_MSG_TYPE_SEQ_CMD,
 						APR_HDR_LEN(APR_HDR_SIZE),
@@ -5512,6 +5741,10 @@ int __init adm_init(void)
 	this_adm.sourceTrackingData.memmap.kvaddr = NULL;
 	this_adm.sourceTrackingData.memmap.paddr = 0;
 	this_adm.sourceTrackingData.apr_cmd_status = -1;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	is_usb_timeout = false;
+	close_usb = false;
+#endif
 
 	return 0;
 }

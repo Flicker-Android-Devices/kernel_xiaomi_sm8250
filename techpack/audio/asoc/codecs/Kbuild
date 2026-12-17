@@ -254,6 +254,19 @@ ifeq ($(KERNEL_BUILD), 1)
 	obj-y	+= wcd937x/
 	obj-y	+= wcd938x/
 	obj-y	+= bolero/
+ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+ifneq ($(filter y, $(CONFIG_TARGET_PRODUCT_ENUMA) $(CONFIG_TARGET_PRODUCT_ELISH) $(CONFIG_TARGET_PRODUCT_DAGU)),)
+	obj-y	+= cs35l41_k81/
+else ifeq ($(CONFIG_TARGET_PRODUCT_MUNCH), y)
+	obj-y	+= tfa9874/
+else ifeq ($(CONFIG_TARGET_PRODUCT_PIPA), y)
+	obj-y	+= aw882xx/
+else ifeq ($(CONFIG_TARGET_PRODUCT_LMI), y)
+	obj-y	+= tfa98xx/
+else
+	obj-y	+= cs35l41/
+endif
+endif
 	obj-y	+= rouleur/
 	obj-y	+= wsa883x/
 	obj-y	+= sdm660_cdc/
