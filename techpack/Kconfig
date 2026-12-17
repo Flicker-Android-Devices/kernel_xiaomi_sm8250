@@ -2,4 +2,13 @@ menu "Tech packages"
 
 source "techpack/data/Kconfig"
 
+menu "Xiaomi Camera Configuration"
+
+config CAMERA_CAS
+	bool "Enable Xiaomi CAS Camera modifications"
+	help
+	  "Enable Xiaomi CAS Camera modifications"
+
+endmenu
+
 endmenu

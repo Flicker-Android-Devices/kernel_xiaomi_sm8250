@@ -118,6 +118,9 @@ struct cam_ois_opcode {
 	uint32_t coeff;
 	uint32_t pheripheral;
 	uint32_t memory;
+#ifdef CONFIG_CAMERA_CAS
+	uint32_t ois_get_data;
+#endif
 #ifdef CONFIG_TARGET_PRODUCT_XIAOMI
 	uint8_t fw_addr_type;
 	uint8_t is_addr_increase;
