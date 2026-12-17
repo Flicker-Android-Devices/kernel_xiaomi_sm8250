@@ -495,7 +495,11 @@ static uint32_t cam_smmu_find_closest_mapping(int idx, void *vaddr)
 	list_for_each_entry(mapping,
 			&iommu_cb_set.cb_info[idx].smmu_buf_list, list) {
 		start_addr = (unsigned long)mapping->paddr;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+		end_addr = (unsigned long)mapping->paddr + mapping->len - 1;
+#else
 		end_addr = (unsigned long)mapping->paddr + mapping->len;
+#endif
 
 		if (start_addr <= current_addr && current_addr <= end_addr) {
 			closest_mapping = mapping;
@@ -525,6 +529,17 @@ static uint32_t cam_smmu_find_closest_mapping(int idx, void *vaddr)
 end:
 	if (closest_mapping) {
 		buf_handle = GET_MEM_HANDLE(idx, closest_mapping->ion_fd);
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+		CAM_INFO(CAM_SMMU,
+			"Closest map fd %d 0x%lx %llu 0x%lx-0x%lx buf=%pK mem %0x",
+			closest_mapping->ion_fd, current_addr,
+			closest_mapping->len,
+			(unsigned long)closest_mapping->paddr,
+			(unsigned long)closest_mapping->paddr +
+			closest_mapping->len - 1,
+			closest_mapping->buf,
+			buf_handle);
+#else
 		CAM_INFO(CAM_SMMU,
 			"Closest map fd %d 0x%lx %llu-%llu 0x%lx-0x%lx buf=%pK mem %0x",
 			closest_mapping->ion_fd, current_addr,
@@ -533,6 +548,7 @@ end:
 			(unsigned long)closest_mapping->paddr + mapping->len,
 			closest_mapping->buf,
 			buf_handle);
+#endif
 	} else
 		CAM_INFO(CAM_SMMU,
 			"Cannot find vaddr:%lx in SMMU %s virt address",

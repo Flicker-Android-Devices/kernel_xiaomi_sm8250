@@ -25,6 +25,11 @@
 #define DEFINE_MSM_MUTEX(mutexname) \
 	static struct mutex mutexname = __MUTEX_INITIALIZER(mutexname)
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+#define ENABLE_OIS_EIS
+#define OIS_DATA_ADDR 0x8A
+#endif
+
 enum cam_ois_state {
 	CAM_OIS_INIT,
 	CAM_OIS_ACQUIRE,
@@ -82,6 +87,15 @@ struct cam_ois_intf_params {
 	struct cam_req_mgr_crm_cb *crm_cb;
 };
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+#ifdef ENABLE_OIS_EIS
+struct ois_data_eis_t {
+	uint64_t data_timestamp;
+	uint8_t  data[52];
+};
+#endif
+#endif
+
 /**
  * struct cam_ois_ctrl_t - OIS ctrl private data
  * @device_name     :   ois device_name
@@ -123,6 +137,13 @@ struct cam_ois_ctrl_t {
 	uint8_t is_ois_calib;
 	struct cam_ois_opcode opcode;
 	uint32_t open_cnt;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	struct i2c_settings_array i2c_pre_init_data;
+	uint8_t is_ois_pre_init;
+#ifdef ENABLE_OIS_EIS
+	struct ois_data_eis_t ois_data;
+#endif
+#endif
 };
 
 #endif /*_CAM_OIS_DEV_H_ */

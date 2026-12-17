@@ -275,6 +275,9 @@ struct cam_sensor_cci_client {
 	uint16_t retries;
 	uint16_t id_map;
 	uint16_t cci_device;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	uint16_t disable_optmz;
+#endif
 };
 
 struct cam_cci_ctrl {

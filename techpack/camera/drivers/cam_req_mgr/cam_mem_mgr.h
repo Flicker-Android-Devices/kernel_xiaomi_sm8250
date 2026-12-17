@@ -12,7 +12,11 @@
 #include <media/cam_req_mgr.h>
 #include "cam_mem_mgr_api.h"
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+#define CAM_MEM_BUFQ_MAX 1536
+#else
 #define CAM_MEM_BUFQ_MAX 1024
+#endif
 
 /* Enum for possible mem mgr states */
 enum cam_mem_mgr_state {

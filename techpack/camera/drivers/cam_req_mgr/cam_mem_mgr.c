@@ -600,10 +600,18 @@ static int cam_mem_util_map_hw_va(uint32_t flags,
 	return rc;
 multi_map_fail:
 	if (flags & CAM_MEM_FLAG_PROTECTED_MODE)
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+		for (--i; i >= 0; i--)
+#else
 		for (--i; i > 0; i--)
+#endif
 			cam_smmu_unmap_stage2_iova(mmu_hdls[i], fd);
 	else
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+		for (--i; i >= 0; i--)
+#else
 		for (--i; i > 0; i--)
+#endif
 			cam_smmu_unmap_user_iova(mmu_hdls[i],
 				fd,
 				CAM_SMMU_REGION_IO);
@@ -742,7 +750,13 @@ map_kernel_fail:
 map_hw_fail:
 	cam_mem_put_slot(idx);
 slot_fail:
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
 	dma_buf_put(dmabuf);
+	fput(dmabuf->file);
+	put_unused_fd(fd);
+#else
+	dma_buf_put(dmabuf);
+#endif
 	return rc;
 }
 
@@ -872,7 +886,11 @@ static int cam_mem_util_unmap_hw_va(int32_t idx,
 	fd = tbl.bufq[idx].fd;
 
 	CAM_DBG(CAM_MEM,
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+		"unmap_hw_va : idx=%d, fd=%d, flags=0x%x, num_hdls=%d, client=%d",
+#else
 		"unmap_hw_va : idx=%d, fd=%x, flags=0x%x, num_hdls=%d, client=%d",
+#endif
 		idx, fd, flags, num_hdls, client);
 
 	if (flags & CAM_MEM_FLAG_PROTECTED_MODE) {

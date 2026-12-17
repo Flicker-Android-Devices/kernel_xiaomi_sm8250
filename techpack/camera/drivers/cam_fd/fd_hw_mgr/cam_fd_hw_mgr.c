@@ -1305,6 +1305,9 @@ static int cam_fd_mgr_hw_start(void *hw_mgr_priv, void *mgr_start_args)
 		CAM_ERR(CAM_FD, "Error in getting device %d", rc);
 		return rc;
 	}
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	hw_device->ready_to_process = true;
+#endif
 
 	fd_hw = (struct cam_hw_info *)hw_device->hw_intf->hw_priv;
 	fd_core = (struct cam_fd_core *)fd_hw->core_info;
