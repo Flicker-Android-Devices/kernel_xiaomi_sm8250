@@ -470,7 +470,13 @@ inline void __blk_run_queue_uncond(struct request_queue *q)
 	 * can wait until all these request_fn calls have finished.
 	 */
 	q->request_fn_active++;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	preempt_disable();
+#endif
 	q->request_fn(q);
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	preempt_enable();
+#endif
 	q->request_fn_active--;
 }
 EXPORT_SYMBOL_GPL(__blk_run_queue_uncond);

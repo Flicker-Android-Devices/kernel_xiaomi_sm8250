@@ -618,6 +618,9 @@ static void wbt_cleanup(struct rq_qos *rqos, struct bio *bio)
 {
 	struct rq_wb *rwb = RQWB(rqos);
 	enum wbt_flags flags = bio_to_wbt_flags(rwb, bio);
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	bio->bi_opf &= ~REQ_WBT;
+#endif
 	__wbt_done(rqos, flags);
 }
 
@@ -639,6 +642,9 @@ static void wbt_wait(struct rq_qos *rqos, struct bio *bio, spinlock_t *lock)
 		return;
 	}
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	bio->bi_opf |= REQ_WBT;
+#endif
 	__wbt_wait(rwb, flags, bio->bi_opf, lock);
 
 	if (!blk_stat_is_active(rwb->cb))
@@ -648,7 +654,12 @@ static void wbt_wait(struct rq_qos *rqos, struct bio *bio, spinlock_t *lock)
 static void wbt_track(struct rq_qos *rqos, struct request *rq, struct bio *bio)
 {
 	struct rq_wb *rwb = RQWB(rqos);
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	if (bio->bi_opf & REQ_WBT)
+		rq->wbt_flags |= bio_to_wbt_flags(rwb, bio);
+#else
 	rq->wbt_flags |= bio_to_wbt_flags(rwb, bio);
+#endif
 }
 
 void wbt_issue(struct rq_qos *rqos, struct request *rq)
