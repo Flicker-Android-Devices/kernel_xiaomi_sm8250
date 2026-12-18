@@ -22,13 +22,19 @@
 #define IPC_LOG_PAGES (100)
 #define MAX_NETBUF_SIZE (128)
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+#define MHI_IPC_LOG_CHK (mhi_netdev->ipc_log && mhi_netdev->ipc_log_lvl)
+#else
+#define MHI_IPC_LOG_CHK (mhi_netdev->ipc_log)
+#endif
+
 #ifdef CONFIG_MHI_DEBUG
 
 #define MSG_VERB(fmt, ...) do { \
 	if (mhi_netdev->msg_lvl <= MHI_MSG_LVL_VERBOSE) \
 		pr_err("[D][%s] " fmt, __func__, ##__VA_ARGS__);\
-	if (mhi_netdev->ipc_log && (*mhi_netdev->ipc_log_lvl <= \
-				    MHI_MSG_LVL_VERBOSE)) \
+	if (MHI_IPC_LOG_CHK && (*mhi_netdev->ipc_log_lvl <= \
+				MHI_MSG_LVL_VERBOSE)) \
 		ipc_log_string(mhi_netdev->ipc_log, "[D][%s] " fmt, \
 			       __func__, ##__VA_ARGS__); \
 } while (0)
@@ -38,8 +44,8 @@
 #else
 
 #define MSG_VERB(fmt, ...) do { \
-	if (mhi_netdev->ipc_log && (*mhi_netdev->ipc_log_lvl <= \
-				    MHI_MSG_LVL_VERBOSE)) \
+	if (MHI_IPC_LOG_CHK && (*mhi_netdev->ipc_log_lvl <= \
+				MHI_MSG_LVL_VERBOSE)) \
 		ipc_log_string(mhi_netdev->ipc_log, "[D][%s] " fmt, \
 			       __func__, ##__VA_ARGS__); \
 } while (0)
@@ -51,8 +57,8 @@
 #define MSG_LOG(fmt, ...) do { \
 	if (mhi_netdev->msg_lvl <= MHI_MSG_LVL_INFO) \
 		pr_err("[I][%s] " fmt, __func__, ##__VA_ARGS__);\
-	if (mhi_netdev->ipc_log && (*mhi_netdev->ipc_log_lvl <= \
-				    MHI_MSG_LVL_INFO)) \
+	if (MHI_IPC_LOG_CHK && (*mhi_netdev->ipc_log_lvl <= \
+				MHI_MSG_LVL_INFO)) \
 		ipc_log_string(mhi_netdev->ipc_log, "[I][%s] " fmt, \
 			       __func__, ##__VA_ARGS__); \
 } while (0)
@@ -60,8 +66,8 @@
 #define MSG_ERR(fmt, ...) do { \
 	if (mhi_netdev->msg_lvl <= MHI_MSG_LVL_ERROR) \
 		pr_err("[E][%s] " fmt, __func__, ##__VA_ARGS__); \
-	if (mhi_netdev->ipc_log && (*mhi_netdev->ipc_log_lvl <= \
-				    MHI_MSG_LVL_ERROR)) \
+	if (MHI_IPC_LOG_CHK && (*mhi_netdev->ipc_log_lvl <= \
+				MHI_MSG_LVL_ERROR)) \
 		ipc_log_string(mhi_netdev->ipc_log, "[E][%s] " fmt, \
 			       __func__, ##__VA_ARGS__); \
 } while (0)

@@ -17,6 +17,12 @@
 #include <linux/slab.h>
 #include <linux/suspend.h>
 #include <linux/mhi.h>
+#if defined(CONFIG_TARGET_PRODUCT_XIAOMI) && !defined(MODULE)
+#include <linux/fs.h>
+#include <linux/init.h>
+#include <linux/proc_fs.h>
+#include <linux/seq_file.h>
+#endif
 #include "mhi_qcom.h"
 
 struct arch_info {
@@ -301,6 +307,86 @@ static void mhi_arch_esoc_ops_mdm_error(void *priv)
 	mhi_control_error(mhi_cntrl);
 }
 
+#if defined(CONFIG_TARGET_PRODUCT_XIAOMI) && !defined(MODULE)
+#define SERIAL_NUM_LEN 64
+static char sdx55m_cpuid[SERIAL_NUM_LEN] = {"\0"};
+static char sdx55m_fuse[64] = {"\0"};
+
+static int cpuid_proc_show(struct seq_file *m, void *v)
+{
+	seq_printf(m, "%s\n", sdx55m_cpuid);
+	return 0;
+}
+
+static int sdx55m_cpuid_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, cpuid_proc_show, NULL);
+}
+
+static const struct file_operations proc_sdx55m_cpuid_operations = {
+	.open		= sdx55m_cpuid_open,
+	.read		= seq_read,
+	.llseek		= seq_lseek,
+	.release	= seq_release,
+};
+
+static int __init proc_sdx55m_cpuid_init(void)
+{
+	proc_create("sdx55m_cpuid", 0444, NULL, &proc_sdx55m_cpuid_operations);
+	return 0;
+}
+fs_initcall(proc_sdx55m_cpuid_init);
+
+static int secureboot_proc_show(struct seq_file *m, void *v)
+{
+	seq_printf(m, "%s\n", sdx55m_fuse);
+	return 0;
+}
+
+static int sdx55m_fuse_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, secureboot_proc_show, NULL);
+}
+
+static const struct file_operations proc_sdx55m_fuse_operations = {
+	.open		= sdx55m_fuse_open,
+	.read		= seq_read,
+	.llseek		= seq_lseek,
+	.release	= seq_release,
+};
+
+static int __init proc_sdx55m_fuse_init(void)
+{
+	proc_create("sdx55m_secureboot", 0444, NULL, &proc_sdx55m_fuse_operations);
+	return 0;
+}
+fs_initcall(proc_sdx55m_fuse_init);
+
+static void mhi_bl_parse_token(const char *buf, const char *prefix,
+				 char *out, size_t out_size, const char *tag)
+{
+	const char *p = strstr(buf, prefix);
+	const char *end;
+	size_t len;
+
+	if (!p)
+		return;
+
+	p += strlen(prefix);
+	while (*p == ' ')
+		p++;
+	end = p;
+	while (*end && *end != '\r' && *end != '\n' && *end != ' ')
+		end++;
+	len = min_t(size_t, (size_t)(end - p), out_size - 1);
+	if (len > 0) {
+		memcpy(out, p, len);
+		out[len] = '\0';
+		pr_info("mhi: SDX55M %s: %s\n", tag, out);
+	}
+}
+#endif
+
 static void mhi_bl_dl_cb(struct mhi_device *mhi_device,
 			 struct mhi_result *mhi_result)
 {
@@ -310,8 +396,20 @@ static void mhi_bl_dl_cb(struct mhi_device *mhi_device,
 	char *buf = mhi_result->buf_addr;
 	char *token, *delim = "\n";
 
+#if defined(CONFIG_TARGET_PRODUCT_XIAOMI) && !defined(MODULE)
+	if (!buf || mhi_result->bytes_xferd == 0)
+		return;
+#endif
+
 	/* force a null at last character */
 	buf[mhi_result->bytes_xferd - 1] = 0;
+
+#if defined(CONFIG_TARGET_PRODUCT_XIAOMI) && !defined(MODULE)
+	mhi_bl_parse_token(buf, "0x00786134 = ", sdx55m_cpuid,
+			   sizeof(sdx55m_cpuid), "CPUID");
+	mhi_bl_parse_token(buf, "Secure Boot: ", sdx55m_fuse,
+			   sizeof(sdx55m_fuse), "Secure Boot");
+#endif
 
 	if (mhi_result->bytes_xferd >= MAX_MSG_SIZE) {
 		do {
