@@ -186,5 +186,8 @@ int spmi_command_reset(struct spmi_device *sdev);
 int spmi_command_sleep(struct spmi_device *sdev);
 int spmi_command_wakeup(struct spmi_device *sdev);
 int spmi_command_shutdown(struct spmi_device *sdev);
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+int pmic_gpio_get_external(const char *chip_name, unsigned pin);
+#endif
 
 #endif
