@@ -37,6 +37,10 @@
 
 #include <trace/events/thermal.h>
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+#define USE_LMH_DEV	0
+#endif
+
 /*
  * Cooling state <-> CPUFreq frequency
  *
@@ -127,8 +131,13 @@ static int cpufreq_thermal_notifier(struct notifier_block *nb,
 	unsigned long clipped_freq = ULONG_MAX, floor_freq = 0;
 	struct cpufreq_cooling_device *cpufreq_cdev;
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	if (event != CPUFREQ_THERMAL)
+		return NOTIFY_DONE;
+#else
 	if (event != CPUFREQ_INCOMPATIBLE)
 		return NOTIFY_DONE;
+#endif
 
 	mutex_lock(&cooling_list_lock);
 	list_for_each_entry(cpufreq_cdev, &cpufreq_cdev_list, node) {
@@ -153,6 +162,15 @@ static int cpufreq_thermal_notifier(struct notifier_block *nb,
 		 * Similarly, if policy minimum set by the user is less than
 		 * the floor_frequency, then adjust the policy->min.
 		 */
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+		if (clipped_freq > cpufreq_cdev->clipped_freq)
+			clipped_freq = cpufreq_cdev->clipped_freq;
+		if (floor_freq < cpufreq_cdev->floor_freq)
+			floor_freq = cpufreq_cdev->floor_freq;
+	}
+
+	cpufreq_verify_within_limits(policy, floor_freq, clipped_freq);
+#else
 		clipped_freq = cpufreq_cdev->clipped_freq;
 		floor_freq = cpufreq_cdev->floor_freq;
 		if (policy->max > clipped_freq || policy->min < floor_freq)
@@ -160,6 +178,7 @@ static int cpufreq_thermal_notifier(struct notifier_block *nb,
 							clipped_freq);
 		break;
 	}
+#endif
 
 	mutex_unlock(&cooling_list_lock);
 
@@ -348,6 +367,45 @@ static unsigned int get_state_freq(struct cpufreq_cooling_device *cpufreq_cdev,
 	return policy->freq_table[idx].frequency;
 }
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+void cpu_limits_set_level(unsigned int cpu, unsigned int max_freq)
+{
+	struct cpufreq_cooling_device *cpufreq_cdev;
+	struct thermal_cooling_device *cdev = NULL;
+	unsigned int cdev_cpu;
+	unsigned int level, target_state = 0;
+
+	mutex_lock(&cooling_list_lock);
+	list_for_each_entry(cpufreq_cdev, &cpufreq_cdev_list, node) {
+		if (sscanf(cpufreq_cdev->cdev->type, "thermal-cpufreq-%u",
+			   &cdev_cpu) != 1)
+			continue;
+		if (cdev_cpu == cpu) {
+			for (level = 0; level <= cpufreq_cdev->max_level; level++) {
+				unsigned int target_freq = get_state_freq(
+					cpufreq_cdev,
+					cpufreq_cdev->max_level - level);
+				if (max_freq <= target_freq) {
+					cdev = cpufreq_cdev->cdev;
+					target_state = cpufreq_cdev->max_level - level;
+					if (cdev)
+						get_device(&cdev->device);
+					break;
+				}
+			}
+			break;
+		}
+	}
+	mutex_unlock(&cooling_list_lock);
+
+	if (cdev) {
+		if (cdev->ops && cdev->ops->set_cur_state)
+			cdev->ops->set_cur_state(cdev, target_state);
+		put_device(&cdev->device);
+	}
+}
+#endif
+
 /**
  * cpufreq_set_min_state - callback function to set the device floor state.
  * @cdev: thermal cooling device pointer.
@@ -435,12 +493,27 @@ static int cpufreq_set_cur_state(struct thermal_cooling_device *cdev,
 	 * can handle the CPU freq mitigation, if not, notify cpufreq
 	 * framework.
 	 */
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	if (USE_LMH_DEV && cpufreq_cdev->plat_ops &&
+	    cpufreq_cdev->plat_ops->ceil_limit) {
+		cpufreq_cdev->plat_ops->ceil_limit(cpufreq_cdev->policy->cpu,
+						   clip_freq);
+		get_online_cpus();
+		cpufreq_update_policy(cpufreq_cdev->policy->cpu);
+		put_online_cpus();
+	} else {
+		get_online_cpus();
+		cpufreq_update_policy(cpufreq_cdev->policy->cpu);
+		put_online_cpus();
+	}
+#else
 	if (cpufreq_cdev->plat_ops &&
 		cpufreq_cdev->plat_ops->ceil_limit)
 		cpufreq_cdev->plat_ops->ceil_limit(cpufreq_cdev->policy->cpu,
 							clip_freq);
 	else
 		cpufreq_update_policy(cpufreq_cdev->policy->cpu);
+#endif
 
 	return 0;
 }
@@ -717,9 +790,15 @@ __cpufreq_cooling_register(struct device_node *np,
 	list_add(&cpufreq_cdev->node, &cpufreq_cdev_list);
 	mutex_unlock(&cooling_list_lock);
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	if (first)
+		cpufreq_register_notifier(&thermal_cpufreq_notifier_block,
+					  CPUFREQ_POLICY_NOTIFIER);
+#else
 	if (first && !cpufreq_cdev->plat_ops)
 		cpufreq_register_notifier(&thermal_cpufreq_notifier_block,
 					  CPUFREQ_POLICY_NOTIFIER);
+#endif
 
 	return cdev;
 
@@ -857,10 +936,15 @@ void cpufreq_cooling_unregister(struct thermal_cooling_device *cdev)
 	mutex_unlock(&cooling_list_lock);
 
 	if (last) {
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+		cpufreq_unregister_notifier(&thermal_cpufreq_notifier_block,
+					    CPUFREQ_POLICY_NOTIFIER);
+#else
 		if (!cpufreq_cdev->plat_ops)
 			cpufreq_unregister_notifier(
 					&thermal_cpufreq_notifier_block,
 					CPUFREQ_POLICY_NOTIFIER);
+#endif
 	}
 
 	thermal_cooling_device_unregister(cpufreq_cdev->cdev);
