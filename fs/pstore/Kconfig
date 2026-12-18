@@ -154,3 +154,11 @@ config PSTORE_RAM
 	  "ramoops.ko".
 
 	  For more information, see Documentation/admin-guide/ramoops.rst.
+
+config PSTORE_LAST_KMSG
+	bool "Expose console-ramoops via /proc/last_kmsg"
+	depends on TARGET_PRODUCT_XIAOMI && PSTORE
+	default n
+	help
+	  This option enables exposing pstore console-ramoops records via
+	  /proc/last_kmsg for Xiaomi devices.

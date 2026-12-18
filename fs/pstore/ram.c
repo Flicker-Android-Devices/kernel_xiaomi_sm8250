@@ -35,6 +35,9 @@
 #include <linux/pstore_ram.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
+#if defined(CONFIG_TARGET_PRODUCT_XIAOMI) && !defined(MODULE)
+#include <linux/memblock.h>
+#endif
 
 #define RAMOOPS_KERNMSG_HDR "===="
 #define MIN_MEM_SIZE 4096UL
@@ -969,6 +972,64 @@ static void __init ramoops_register_dummy(void)
 		ramoops_unregister_dummy();
 	}
 }
+
+#if defined(CONFIG_TARGET_PRODUCT_XIAOMI) && !defined(MODULE)
+static struct ramoops_platform_data ramoops_data;
+
+static struct platform_device ramoops_dev = {
+	.name = "ramoops",
+	.dev = {
+		.platform_data = &ramoops_data,
+	},
+};
+
+static int __init ramoops_memreserve(char *p)
+{
+	unsigned long size;
+
+	if (!p)
+		return 1;
+
+	size = memparse(p, &p) & PAGE_MASK;
+	ramoops_data.mem_size = size;
+	ramoops_data.mem_address = 0xB0000000;
+	if (size >= 0x400000) {
+		ramoops_data.record_size = 0x80000;	/* 512KB per dump */
+		ramoops_data.console_size = 0x100000;	/* 1MB console */
+		ramoops_data.pmsg_size = 0x200000;	/* 2MB pmsg */
+	} else if (size >= 0x200000) {
+		ramoops_data.record_size = 0x40000;	/* 256KB */
+		ramoops_data.console_size = 0x40000;	/* 256KB */
+		ramoops_data.pmsg_size = size - 0x80000;
+	} else {
+		ramoops_data.record_size = size / 4;
+		ramoops_data.console_size = size / 4;
+		ramoops_data.pmsg_size = size / 2;
+	}
+	ramoops_data.dump_oops = 1;
+
+	pr_info("msm_reserve_ramoops_memory addr=%llx,size=%lx\n",
+		(unsigned long long)ramoops_data.mem_address,
+		ramoops_data.mem_size);
+	pr_info("msm_reserve_ramoops_memory record_size=%lx,console_size=%lx,pmsg_size=%lx\n",
+		ramoops_data.record_size, ramoops_data.console_size,
+		ramoops_data.pmsg_size);
+
+	memblock_reserve(ramoops_data.mem_address, ramoops_data.mem_size);
+
+	return 0;
+}
+early_param("ramoops_memreserve", ramoops_memreserve);
+
+static int __init msm_register_ramoops_device(void)
+{
+	pr_info("msm_register_ramoops_device\n");
+	if (platform_device_register(&ramoops_dev))
+		pr_info("Unable to register ramoops platform device\n");
+	return 0;
+}
+core_initcall(msm_register_ramoops_device);
+#endif
 
 static int __init ramoops_init(void)
 {
