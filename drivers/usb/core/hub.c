@@ -155,6 +155,10 @@ struct usb_hub *usb_hub_to_struct_hub(struct usb_device *hdev)
 
 int usb_device_supports_lpm(struct usb_device *udev)
 {
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	/* Some devices have trouble with LPM so can't support LPM */
+	return 0;
+#else
 	/* Some devices have trouble with LPM */
 	if (udev->quirks & USB_QUIRK_NO_LPM)
 		return 0;
@@ -196,6 +200,7 @@ int usb_device_supports_lpm(struct usb_device *udev)
 	if (!udev->parent || udev->parent->lpm_capable)
 		return 1;
 	return 0;
+#endif
 }
 
 /*
@@ -2240,6 +2245,18 @@ void usb_disconnect(struct usb_device **pdev)
 	dev_info(&udev->dev, "USB disconnect, device number %d\n",
 			udev->devnum);
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	if (udev->parent) {
+		hub = usb_hub_to_struct_hub(udev->parent);
+		if (hub && hub->asuspend && hub->addr_number == udev->devnum) {
+			hub->asuspend = 0;
+			hub->addr_number = 0;
+			dev_info(&udev->dev,
+				 "usb_disconnect reset asuspend and addr_number\n");
+		}
+	}
+#endif
+
 	/*
 	 * Ensure that the pm runtime code knows that the USB device
 	 * is in the process of being disconnected.
@@ -2580,6 +2597,19 @@ int usb_new_device(struct usb_device *udev)
 
 	/* Tell the world! */
 	announce_device(udev);
+
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	if (udev->parent) {
+		struct usb_hub *temp_hub = usb_hub_to_struct_hub(udev->parent);
+
+		if (temp_hub &&
+		    le16_to_cpu(udev->descriptor.idVendor) == 0x0bda &&
+		    le16_to_cpu(udev->descriptor.idProduct) == 0x4b79) {
+			temp_hub->asuspend = 1;
+			temp_hub->addr_number = udev->devnum;
+		}
+	}
+#endif
 
 	if (udev->serial)
 		add_device_randomness(udev->serial, strlen(udev->serial));
@@ -4601,6 +4631,7 @@ static int hub_set_address(struct usb_device *udev, int devnum)
  * device says it supports the new USB 2.0 Link PM errata by setting the BESL
  * support bit in the BOS descriptor.
  */
+#ifndef CONFIG_TARGET_PRODUCT_XIAOMI
 static void hub_set_initial_usb2_lpm_policy(struct usb_device *udev)
 {
 	struct usb_hub *hub = usb_hub_to_struct_hub(udev->parent);
@@ -4618,6 +4649,7 @@ static void hub_set_initial_usb2_lpm_policy(struct usb_device *udev)
 		usb_enable_usb2_hardware_lpm(udev);
 	}
 }
+#endif
 
 static int hub_enable_device(struct usb_device *udev)
 {
@@ -4979,7 +5011,9 @@ hub_port_init(struct usb_hub *hub, struct usb_device *udev, int port1,
 	/* notify HCD that we have a device connected and addressed */
 	if (hcd->driver->update_device)
 		hcd->driver->update_device(hcd, udev);
+#ifndef CONFIG_TARGET_PRODUCT_XIAOMI
 	hub_set_initial_usb2_lpm_policy(udev);
+#endif
 fail:
 	if (retval) {
 		hub_port_disable(hub, port1, 0);
