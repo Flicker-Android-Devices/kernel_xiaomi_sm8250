@@ -5,6 +5,7 @@
 
 # Each configuration option enables a list of files.
 
+obj-$(CONFIG_XIAOMI_KEYBOARD)	+= xiaomi_keyboard/
 ifdef CONFIG_TARGET_PRODUCT_MUNCH
 obj-$(CONFIG_INPUT_AW8697_HAPTIC)	+= aw86927_haptic/
 else
