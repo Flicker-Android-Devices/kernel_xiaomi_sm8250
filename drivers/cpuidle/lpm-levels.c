@@ -33,6 +33,9 @@
 #include <soc/qcom/pm.h>
 #include <soc/qcom/event_timer.h>
 #include <soc/qcom/lpm_levels.h>
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+#include <linux/spinlock.h>
+#endif
 #include <soc/qcom/lpm-stats.h>
 #include <soc/qcom/minidump.h>
 #include <asm/arch_timer.h>
@@ -125,6 +128,11 @@ module_param_named(print_parsed_dt, print_parsed_dt, bool, 0664);
 static bool sleep_disabled;
 module_param_named(sleep_disabled, sleep_disabled, bool, 0664);
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+static bool sleep_disabled_dev;
+module_param_named(sleep_disabled_dev, sleep_disabled_dev, bool, 0664);
+#endif
+
 /**
  * msm_cpuidle_get_deep_idle_latency - Get deep idle latency value
  *
@@ -145,6 +153,42 @@ uint32_t register_system_pm_ops(struct system_pm_ops *pm_ops)
 
 	return 0;
 }
+
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+/**
+ * device type for disable lpm
+ *   type     event    bitmap
+ *   input      0x1      bit1
+ *  FrontCAM    0x2      bit2
+ */
+#define EVENT_INPUT 0x1
+#define EVENT_FCAM  0x2
+#define EVENT_SUM   0x2
+static unsigned long lpm_dev_bitmp;
+static DEFINE_SPINLOCK(lpm_dev_lock);
+
+void lpm_disable_for_dev(bool on, char event_dev)
+{
+	unsigned int idx = (unsigned char)event_dev;
+	unsigned long flags;
+	unsigned long mask;
+
+	if (!idx || idx > EVENT_SUM) {
+		pr_err("No support device %d disable lpm\n", event_dev);
+		return;
+	}
+
+	mask = BIT_MASK(idx);
+	spin_lock_irqsave(&lpm_dev_lock, flags);
+	if (on)
+		lpm_dev_bitmp |= mask;
+	else
+		lpm_dev_bitmp &= ~mask;
+	WRITE_ONCE(sleep_disabled_dev, !!lpm_dev_bitmp);
+	spin_unlock_irqrestore(&lpm_dev_lock, flags);
+}
+EXPORT_SYMBOL(lpm_disable_for_dev);
+#endif
 
 static uint32_t least_cluster_latency(struct lpm_cluster *cluster,
 					struct latency_level *lat_level)
@@ -704,7 +748,12 @@ static int cpu_power_select(struct cpuidle_device *dev,
 	uint32_t min_residency, max_residency;
 	struct power_params *pwr_params;
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	if (lpm_disallowed(sleep_us, dev->cpu, cpu) ||
+	    READ_ONCE(sleep_disabled_dev))
+#else
 	if (lpm_disallowed(sleep_us, dev->cpu, cpu))
+#endif
 		goto done_select;
 
 	idx_restrict = cpu->nlevels + 1;
