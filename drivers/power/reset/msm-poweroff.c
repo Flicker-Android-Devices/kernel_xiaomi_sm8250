@@ -69,7 +69,11 @@ static void scm_disable_sdi(void);
  * There is no API from TZ to re-enable the registers.
  * So the SDI cannot be re-enabled when it already by-passed.
  */
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+static int download_mode = 0;
+#else
 static int download_mode = 1;
+#endif
 static struct kobject dload_kobj;
 
 #ifdef CONFIG_TARGET_PRODUCT_XIAOMI
@@ -85,6 +89,9 @@ static void *emergency_dload_mode_addr;
 static bool scm_dload_supported;
 
 static bool force_warm_reboot;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+static bool need_warm_reset;
+#endif
 
 /* interface for exporting attributes */
 struct reset_attribute {
@@ -503,7 +510,11 @@ static void halt_spmi_pmic_arbiter(void)
 
 static void msm_restart_prepare(const char *cmd)
 {
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	need_warm_reset = false;
+#else
 	bool need_warm_reset = false;
+#endif
 	/* Write download mode flags if we're panic'ing
 	 * Write download mode flags if restart_mode says so
 	 * Kill download mode if master-kill switch is set
@@ -513,19 +524,25 @@ static void msm_restart_prepare(const char *cmd)
 			(in_panic || restart_mode == RESTART_DLOAD));
 
 	if (qpnp_pon_check_hard_reset_stored()) {
-		/* Set warm reset as true when device is in dload mode */
 #ifdef CONFIG_TARGET_PRODUCT_XIAOMI
-		if (get_dload_mode())
+		/* Set warm reset as true when device is in dload mode, panic, or long press */
+		if (get_dload_mode() || in_panic || in_long_press)
 			need_warm_reset = true;
 #else
+		/* Set warm reset as true when device is in dload mode */
 		if (get_dload_mode() ||
 			((cmd != NULL && cmd[0] != '\0') &&
 			!strcmp(cmd, "edl")))
 			need_warm_reset = true;
 #endif
 	} else {
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+		need_warm_reset = (get_dload_mode() || in_panic || in_long_press ||
+				(cmd != NULL && cmd[0] != '\0'));
+#else
 		need_warm_reset = (get_dload_mode() ||
 				(cmd != NULL && cmd[0] != '\0'));
+#endif
 	}
 
 	if (force_warm_reboot)
@@ -538,7 +555,7 @@ static void msm_restart_prepare(const char *cmd)
 		qpnp_pon_system_pwr_off(PON_POWER_OFF_HARD_RESET);
 
 #ifdef CONFIG_TARGET_PRODUCT_XIAOMI
-	if (in_panic) {
+	if (in_panic || in_long_press) {
 		qpnp_pon_set_restart_reason(PON_RESTART_REASON_PANIC);
 	} else if (cmd != NULL) {
 #else
@@ -639,12 +656,23 @@ static void do_msm_restart(enum reboot_mode reboot_mode, const char *cmd)
 
 	msm_restart_prepare(cmd);
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	/*
+	 * Trigger a watchdog bite here only if warm reset was not requested.
+	 * If warm reset was requested, skipping the bite allows the system
+	 * to cleanly disable SDI and deassert PS_HOLD, preserving RAM for pstore.
+	 */
+	if (WDOG_BITE_ON_PANIC && in_panic &&
+	    !(force_warm_reboot || need_warm_reset))
+		msm_trigger_wdog_bite();
+#else
 	/*
 	 * Trigger a watchdog bite here and if this fails,
 	 * device will take the usual restart path.
 	 */
 	if (WDOG_BITE_ON_PANIC && in_panic)
 		msm_trigger_wdog_bite();
+#endif
 
 	scm_disable_sdi();
 	halt_spmi_pmic_arbiter();

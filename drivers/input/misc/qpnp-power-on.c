@@ -1204,6 +1204,7 @@ static int longpress_kthread(void *_pon)
 		sched_setscheduler(current, SCHED_FIFO, &param);
 		dev_err(pon->dev, "Long press :Start to run longpress_kthread ");
 
+		in_long_press = 1;
 		ufs_enter_h8_disable(g_shost);
 
 		long_press();
@@ -1297,7 +1298,6 @@ static irqreturn_t qpnp_kpdpwr_bark_irq(int irq, void *_pon)
 
 	dev_err(pon->dev, "Enter in kpdpwr irq !");
 
-	in_long_press = 1;
 	pon->time_kpdpwr_bark = ktime_get();
 	if (!IS_ERR_OR_NULL(pon->longpress_task))
 		wake_up_process(pon->longpress_task);
