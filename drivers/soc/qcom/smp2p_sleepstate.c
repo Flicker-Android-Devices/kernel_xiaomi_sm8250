@@ -13,6 +13,11 @@
 #include <linux/pm_wakeup.h>
 
 #define PROC_AWAKE_ID 12 /* 12th bit */
+#if defined(CONFIG_TARGET_PRODUCT_XIAOMI) && defined(CONFIG_SMP2P_SLEEPSTATE_TIME_100MS)
+#define SMP2P_SLEEPSTATE_TIME 100
+#else
+#define SMP2P_SLEEPSTATE_TIME 200
+#endif
 #define AWAKE_BIT BIT(PROC_AWAKE_ID)
 static struct qcom_smem_state *state;
 static struct wakeup_source *notify_ws;
@@ -49,7 +54,7 @@ static struct notifier_block sleepstate_pm_nb = {
 
 static irqreturn_t smp2p_sleepstate_handler(int irq, void *ctxt)
 {
-	__pm_wakeup_event(notify_ws, 200);
+	__pm_wakeup_event(notify_ws, SMP2P_SLEEPSTATE_TIME);
 	return IRQ_HANDLED;
 }
 
