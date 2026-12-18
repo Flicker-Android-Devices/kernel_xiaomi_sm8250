@@ -18,6 +18,9 @@
 #ifdef CONFIG_USB_F_NCM
 #include "function/u_ncm.h"
 #endif
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+#include <linux/power_supply.h>
+#endif
 
 #ifdef CONFIG_USB_CONFIGFS_F_ACC
 extern int acc_ctrlrequest_composite(struct usb_composite_dev *cdev,
@@ -91,6 +94,9 @@ struct gadget_info {
 	struct usb_composite_dev cdev;
 	bool use_os_desc;
 	bool unbinding;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	bool isMSOS;
+#endif
 	char b_vendor_code;
 	char qw_sign[OS_STRING_QW_SIGN_LEN];
 	spinlock_t spinlock;
@@ -148,6 +154,9 @@ struct gadget_config_name {
 };
 
 #define USB_MAX_STRING_WITH_NULL_LEN	(USB_MAX_STRING_LEN+1)
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+#define MSOS_VENDOR_TYPE 0x01
+#endif
 
 static int usb_string_copy(const char *s, char **s_copy)
 {
@@ -1441,6 +1450,28 @@ err_comp_cleanup:
 }
 
 #ifdef CONFIG_USB_CONFIGFS_UEVENT
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+static int smblib_cancel_recheck(void)
+{
+	union power_supply_propval pval = { 0 };
+	struct power_supply *usb_psy;
+	int rc;
+
+	usb_psy = power_supply_get_by_name("usb");
+	if (!usb_psy) {
+		pr_err("Could not get usb psy by cancel recheck\n");
+		return -ENODEV;
+	}
+
+	pval.intval = 0;
+	rc = power_supply_set_property(usb_psy, POWER_SUPPLY_PROP_TYPE_RECHECK,
+				       &pval);
+	power_supply_put(usb_psy);
+
+	return rc;
+}
+#endif
+
 static void android_work(struct work_struct *data)
 {
 	struct gadget_info *gi = container_of(data, struct gadget_info, work);
@@ -1478,6 +1509,9 @@ static void android_work(struct work_struct *data)
 					KOBJ_CHANGE, configured);
 		pr_info("%s: sent uevent %s\n", __func__, configured[0]);
 		uevent_sent = true;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+		smblib_cancel_recheck();
+#endif
 	}
 
 	if (status[2]) {
@@ -1485,6 +1519,10 @@ static void android_work(struct work_struct *data)
 					KOBJ_CHANGE, disconnected);
 		pr_info("%s: sent uevent %s\n", __func__, disconnected[0]);
 		uevent_sent = true;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+		gi->isMSOS = false;
+		cdev->isMSOS = false;
+#endif
 	}
 
 	if (!uevent_sent) {
@@ -1624,6 +1662,16 @@ static int android_setup(struct usb_gadget *gadget,
 	int value = -EOPNOTSUPP;
 	struct usb_function_instance *fi;
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	if ((c->bRequestType & USB_TYPE_MASK) == USB_TYPE_VENDOR) {
+		if (c->bRequest == MSOS_VENDOR_TYPE &&
+		    (c->bRequestType & USB_DIR_IN) &&
+		    le16_to_cpu(c->wIndex) == 4) {
+			gi->isMSOS = true;
+			cdev->isMSOS = true;
+		}
+	}
+#endif
 	spin_lock_irqsave(&cdev->lock, flags);
 	if (!gi->connected) {
 		gi->connected = 1;
@@ -1758,10 +1806,30 @@ out:
 	return sprintf(buf, "%s\n", state);
 }
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+static ssize_t isMSOS_show(struct device *pdev, struct device_attribute *attr,
+			   char *buf)
+{
+	struct gadget_info *dev = dev_get_drvdata(pdev);
+	bool isMSOS = false;
+
+	if (dev)
+		isMSOS = dev->isMSOS;
+
+	return snprintf(buf, PAGE_SIZE, "%d\n", isMSOS);
+}
+#endif
+
 static DEVICE_ATTR(state, S_IRUGO, state_show, NULL);
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+static DEVICE_ATTR(isMSOS, S_IRUGO, isMSOS_show, NULL);
+#endif
 
 static struct device_attribute *android_usb_attributes[] = {
 	&dev_attr_state,
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	&dev_attr_isMSOS,
+#endif
 	NULL
 };
 

@@ -519,6 +519,9 @@ struct usb_composite_dev {
 	struct usb_composite_driver	*driver;
 	u8				next_string_id;
 	char				*def_manufacturer;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	bool				isMSOS;
+#endif
 
 	/* the gadget driver won't enable the data pullup
 	 * while the deactivation count is nonzero.
