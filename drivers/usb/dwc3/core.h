@@ -1327,6 +1327,9 @@ struct dwc3 {
 	unsigned		disable_clk_gating:1;
 	unsigned		enable_bus_suspend:1;
 	unsigned		usb3_u1u2_disable:1;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	unsigned		close_u1u2_function:1;
+#endif
 
 	atomic_t		in_lpm;
 	bool			b_suspend;
