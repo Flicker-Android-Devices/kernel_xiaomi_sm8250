@@ -96,6 +96,9 @@ int devm_gpio_request(struct device *dev, unsigned gpio, const char *label);
 int devm_gpio_request_one(struct device *dev, unsigned gpio,
 			  unsigned long flags, const char *label);
 void devm_gpio_free(struct device *dev, unsigned int gpio);
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+struct gpio_chip *find_chip_by_name(const char *name);
+#endif
 
 #else /* ! CONFIG_GPIOLIB */
 
@@ -258,6 +261,14 @@ static inline void devm_gpio_free(struct device *dev, unsigned int gpio)
 {
 	WARN_ON(1);
 }
+
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+static inline struct gpio_chip *find_chip_by_name(const char *name)
+{
+	WARN_ON(1);
+	return NULL;
+}
+#endif
 
 #endif /* ! CONFIG_GPIOLIB */
 
