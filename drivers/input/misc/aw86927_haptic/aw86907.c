@@ -1464,6 +1464,7 @@ static int aw86907_haptic_rtp_play(struct aw86907 *aw86907)
 			buf_len = read_rb(aw86907_rtp->data, period_size);
 			aw86907_i2c_writes(aw86907, AW86907_REG_RTPDATA,
 					   aw86907_rtp->data, buf_len);
+			aw86907->rtp_cnt += buf_len;
 			if (buf_len < period_size) {
 				aw_info("%s: custom rtp update complete\n",
 					__func__);
@@ -4074,6 +4075,7 @@ irqreturn_t aw86907_irq(int irq, void *data)
 					read_rb(aw86907_rtp->data, period_size);
 				aw86907_i2c_writes(aw86907, AW86907_REG_RTPDATA,
 						   aw86907_rtp->data, buf_len);
+				aw86907->rtp_cnt += buf_len;
 				if (buf_len < period_size) {
 					aw_info("%s: rtp update complete\n",
 						__func__);
