@@ -4019,7 +4019,16 @@ int xhci_alloc_dev(struct usb_hcd *hcd, struct usb_device *udev)
 	xhci_ring_cmd_db(xhci);
 	spin_unlock_irqrestore(&xhci->lock, flags);
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	if (!wait_for_completion_timeout(command->completion,
+					 msecs_to_jiffies(3000))) {
+		xhci_err(xhci,
+			 "Error while wait for cmd completion callback:timeout\n");
+		return 0;
+	}
+#else
 	wait_for_completion(command->completion);
+#endif
 	slot_id = command->slot_id;
 
 	if (!slot_id || command->status != COMP_SUCCESS) {
