@@ -65,7 +65,10 @@ enum plug_orientation {
 	ORIENTATION_CC2,
 };
 
-#if IS_ENABLED(CONFIG_USB_PD_POLICY)
+#if IS_ENABLED(CONFIG_USB_PD_POLICY) || \
+	(defined(CONFIG_TARGET_PRODUCT_XIAOMI) && \
+	 (IS_ENABLED(CONFIG_USB_PD_POLICY_MUNCH) || \
+	  IS_ENABLED(CONFIG_USB_PD_POLICY_DAGU)))
 /*
  * Obtains an instance of usbpd from a DT phandle
  */
