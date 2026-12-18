@@ -3,6 +3,10 @@
  * Copyright (c) 2018-2020, The Linux Foundation. All rights reserved.
  */
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+#include <linux/workqueue.h>
+#endif
+
 #include "msm_cvp.h"
 #include "cvp_hfi.h"
 #include <synx_api.h>
@@ -14,6 +18,10 @@ struct cvp_power_level {
 	unsigned long op_core_sum;
 	unsigned long bw_sum;
 };
+
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+static struct workqueue_struct *fence_workqueue;
+#endif
 
 void print_internal_buffer(u32 tag, const char *str,
 		struct msm_cvp_inst *inst, struct msm_cvp_internal_buffer *cbuf)
@@ -992,7 +1000,11 @@ exit:
 }
 
 #define CVP_FENCE_RUN	0x100
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+static void msm_cvp_thread_fence_run(struct work_struct *data)
+#else
 static int msm_cvp_thread_fence_run(void *data)
+#endif
 {
 	int i, rc = 0;
 	unsigned long timeout_ms = 100;
@@ -1009,15 +1021,30 @@ static int msm_cvp_thread_fence_run(void *data)
 
 	if (!data) {
 		dprintk(CVP_ERR, "%s Wrong input data %pK\n", __func__, data);
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+		return;
+#else
 		do_exit(-EINVAL);
+#endif
 	}
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	fence_thread_data =
+		container_of(data, struct msm_cvp_fence_thread_data, work);
+#else
 	fence_thread_data = data;
+#endif
 	inst = fence_thread_data->inst;
 	if (!inst) {
 		dprintk(CVP_ERR, "%s Wrong inst %pK\n", __func__, inst);
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+		kmem_cache_free(cvp_driver->fence_data_cache,
+				fence_thread_data);
+		return;
+#else
 		rc = -EINVAL;
 		return rc;
+#endif
 	}
 	inst->cur_cmd_type = CVP_FENCE_RUN;
 	in_fence_pkt = (struct cvp_kmd_hfi_fence_packet *)
@@ -1154,6 +1181,9 @@ static int msm_cvp_thread_fence_run(void *data)
 				}
 				rc = synx_wait(synx_obj, timeout_ms);
 				if (rc) {
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+					synx_release(synx_obj);
+#endif
 					dprintk(CVP_ERR,
 						"%s: synx_wait failed\n",
 						__func__);
@@ -1206,6 +1236,9 @@ static int msm_cvp_thread_fence_run(void *data)
 		}
 		rc = synx_signal(synx_obj, synx_state);
 		if (rc) {
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+			synx_release(synx_obj);
+#endif
 			dprintk(CVP_ERR, "%s: synx_signal failed\n", __func__);
 			goto exit;
 		}
@@ -1234,6 +1267,9 @@ static int msm_cvp_thread_fence_run(void *data)
 				}
 				rc = synx_wait(synx_obj, timeout_ms);
 				if (rc) {
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+					synx_release(synx_obj);
+#endif
 					dprintk(CVP_ERR,
 						"%s: synx_wait %d failed\n",
 						__func__, i<<1);
@@ -1284,6 +1320,9 @@ static int msm_cvp_thread_fence_run(void *data)
 				}
 				rc = synx_signal(synx_obj, synx_state);
 				if (rc) {
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+					synx_release(synx_obj);
+#endif
 					dprintk(CVP_ERR,
 						"%s: synx_signal %d failed\n",
 						__func__, i<<1);
@@ -1312,17 +1351,21 @@ exit:
 	kmem_cache_free(cvp_driver->fence_data_cache, fence_thread_data);
 	inst->cur_cmd_type = 0;
 	cvp_put_inst(inst);
+#ifndef CONFIG_TARGET_PRODUCT_XIAOMI
 	do_exit(rc);
+#endif
 }
 
 static int msm_cvp_session_process_hfi_fence(
 	struct msm_cvp_inst *inst,
 	struct cvp_kmd_arg *arg)
 {
+#ifndef CONFIG_TARGET_PRODUCT_XIAOMI
 	static int thread_num;
 	struct task_struct *thread;
-	int rc = 0;
 	char thread_fence_name[32];
+#endif
+	int rc = 0;
 	int pkt_idx;
 	struct cvp_kmd_hfi_packet *in_pkt;
 	unsigned int signal, offset, buf_num, in_offset, in_buf_num;
@@ -1387,6 +1430,29 @@ static int msm_cvp_session_process_hfi_fence(
 	if (rc)
 		goto free_and_exit;
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	if (!fence_workqueue) {
+		fence_workqueue = alloc_workqueue("cvp_fence_workqueue",
+						  __WQ_LEGACY | WQ_MEM_RECLAIM |
+						  WQ_UNBOUND | WQ_HIGHPRI, 1);
+		if (!fence_workqueue) {
+			dprintk(CVP_ERR,
+				"%s: fail to allocate fence workqueue\n",
+				__func__);
+			rc = -ENOMEM;
+			goto free_and_exit;
+		}
+	}
+
+	fence_thread_data->inst = inst;
+	fence_thread_data->device_id = (unsigned int)inst->core->id;
+	memcpy(&fence_thread_data->in_fence_pkt, &arg->data.hfi_fence_pkt,
+	       sizeof(struct cvp_kmd_hfi_fence_packet));
+	fence_thread_data->arg_type = arg->type;
+
+	INIT_WORK(&fence_thread_data->work, msm_cvp_thread_fence_run);
+	queue_work(fence_workqueue, &fence_thread_data->work);
+#else
 	thread_num = thread_num + 1;
 	fence_thread_data->inst = inst;
 	fence_thread_data->device_id = (unsigned int)inst->core->id;
@@ -1402,6 +1468,7 @@ static int msm_cvp_session_process_hfi_fence(
 		rc = -ECHILD;
 		goto free_and_exit;
 	}
+#endif
 
 	return 0;
 
