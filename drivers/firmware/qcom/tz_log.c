@@ -22,6 +22,11 @@
 #include <soc/qcom/scm.h>
 #include <soc/qcom/qseecomi.h>
 #include <soc/qcom/qtee_shmbridge.h>
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+#include <linux/proc_fs.h>
+#include <linux/wait.h>
+#include <linux/freezer.h>
+#endif
 
 /* QSEE_LOG_BUF_SIZE = 32K */
 #define QSEE_LOG_BUF_SIZE 0x8000
@@ -395,6 +400,11 @@ enum tzdbg_stats_type {
 	TZDBG_STATS_MAX
 };
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+static int tz_log_tag = TZDBG_LOG;
+static int qsee_log_tag = TZDBG_QSEE_LOG;
+#endif
+
 struct tzdbg_stat {
 	size_t display_len;
 	size_t display_offset;
@@ -469,6 +479,21 @@ static struct encrypted_log_info enc_tzlog_info;
 
 static int tzdbg_request_encrypted_log(dma_addr_t buf_paddr,
 				       size_t len, uint32_t log_id);
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+static struct proc_dir_entry *g_proc_dir;
+static struct proc_dir_entry *p_qsee_log_dump_handler;
+static struct proc_dir_entry *p_tz_log_dump_handler;
+static DECLARE_WAIT_QUEUE_HEAD(qseelog_waitqueue);
+static atomic_t qseelog_wait = ATOMIC_INIT(0);
+
+void read_qseelog_wakeup(void)
+{
+	if (atomic_read(&qseelog_wait)) {
+		atomic_set(&qseelog_wait, 0);
+		wake_up_all(&qseelog_waitqueue);
+	}
+}
+#endif
 /*
  * Debugfs data structure and functions
  */
@@ -746,6 +771,17 @@ static int _disp_log_stats(struct tzdbg_log_t *log,
 
 	pr_debug("diag_buf wrap = %u, offset = %u\n",
 		log->log_pos.wrap, log->log_pos.offset);
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	if (buf_idx == TZDBG_QSEE_LOG) {
+		while (log_start->offset == log->log_pos.offset) {
+			atomic_set(&qseelog_wait, 1);
+			if (wait_event_freezable(qseelog_waitqueue,
+						 atomic_read(&qseelog_wait) == 0))
+				/* Some event woke us up, so let's quit */
+				return 0;
+		}
+	} else
+#endif
 	while (log_start->offset == log->log_pos.offset) {
 		/*
 		 * No data in ring buffer,
@@ -820,6 +856,17 @@ static int _disp_log_stats_v2(struct tzdbg_log_v2_t *log,
 	pr_debug("diag_buf wrap = %u, offset = %u\n",
 		log->log_pos.wrap, log->log_pos.offset);
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	if (buf_idx == TZDBG_QSEE_LOG) {
+		while (log_start->offset == log->log_pos.offset) {
+			atomic_set(&qseelog_wait, 1);
+			if (wait_event_freezable(qseelog_waitqueue,
+						 atomic_read(&qseelog_wait) == 0))
+				/* Some event woke us up, so let's quit */
+				return 0;
+		}
+	} else
+#endif
 	while (log_start->offset == log->log_pos.offset) {
 		/*
 		 * No data in ring buffer,
@@ -1259,6 +1306,32 @@ static const struct file_operations tzdbg_fops = {
 	.open    = simple_open,
 };
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+static ssize_t qsee_log_dump_procfs_read(struct file *file, char __user *buf,
+					 size_t count, loff_t *offp)
+{
+	file->private_data = (void *)(&qsee_log_tag);
+	return tzdbgfs_read(file, buf, count, offp);
+}
+
+static const struct file_operations qsee_log_dump_proc_fops = {
+	.owner = THIS_MODULE,
+	.read = qsee_log_dump_procfs_read,
+};
+
+static ssize_t tz_log_dump_procfs_read(struct file *file, char __user *buf,
+				       size_t count, loff_t *offp)
+{
+	file->private_data = (void *)(&tz_log_tag);
+	return tzdbgfs_read(file, buf, count, offp);
+}
+
+static const struct file_operations tz_log_dump_proc_fops = {
+	.owner = THIS_MODULE,
+	.read = tz_log_dump_procfs_read,
+};
+#endif
+
 
 /*
  * Allocates log buffer from ION, registers the buffer at TZ
@@ -1435,6 +1508,30 @@ static int  tzdbgfs_init(struct platform_device *pdev)
 		}
 	}
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	g_proc_dir = proc_mkdir("tzdbg", NULL);
+	if (!g_proc_dir) {
+		pr_err("%s: qsee log dump dirs in proc create dir failed!\n",
+		       __func__);
+		rc = -ENOMEM;
+		goto err;
+	}
+
+	p_qsee_log_dump_handler = proc_create_data("qsee_log", 0, g_proc_dir,
+						   &qsee_log_dump_proc_fops,
+						   &tzdbg.debug_tz[TZDBG_QSEE_LOG]);
+	if (!p_qsee_log_dump_handler)
+		pr_err("%s: qsee log dump dirs in proc create qsee file failed!\n",
+		       __func__);
+
+	p_tz_log_dump_handler = proc_create_data("log", 0, g_proc_dir,
+						 &tz_log_dump_proc_fops,
+						 &tzdbg.debug_tz[TZDBG_LOG]);
+	if (!p_tz_log_dump_handler)
+		pr_err("%s: qsee log dump dirs in proc create tz file failed!\n",
+		       __func__);
+#endif
+
 	platform_set_drvdata(pdev, dent_dir);
 	return 0;
 err:
@@ -1448,6 +1545,15 @@ static void tzdbgfs_exit(struct platform_device *pdev)
 	struct dentry *dent_dir;
 	dent_dir = platform_get_drvdata(pdev);
 	debugfs_remove_recursive(dent_dir);
+
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	if (p_qsee_log_dump_handler)
+		proc_remove(p_qsee_log_dump_handler);
+	if (p_tz_log_dump_handler)
+		proc_remove(p_tz_log_dump_handler);
+	if (g_proc_dir)
+		proc_remove(g_proc_dir);
+#endif
 }
 
 static int __update_hypdbg_base(struct platform_device *pdev,
