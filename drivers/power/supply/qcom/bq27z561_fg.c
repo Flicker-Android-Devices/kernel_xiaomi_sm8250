@@ -195,6 +195,7 @@ struct bq_fg_chip {
 
 	bool batt_fc;
 	bool batt_fd; /* full depleted */
+	bool shutdown_soc; /* shutdown */
 
 	bool batt_dsg;
 	bool batt_rca; /* remaining capacity alarm */
@@ -1253,11 +1254,14 @@ static int fg_get_batt_status(struct bq_fg_chip *bq)
 
 static int fg_get_batt_capacity_level(struct bq_fg_chip *bq)
 {
-	if (bq->batt_fc)
+	if (bq->batt_fc) {
 		return POWER_SUPPLY_CAPACITY_LEVEL_FULL;
-	else if (bq->batt_rca)
+	} else if (bq->shutdown_soc) {
+		bq_dbg(PR_OEM, "soc0 CAPACITY_LEVEL_CRITICAL\n");
+		return POWER_SUPPLY_CAPACITY_LEVEL_CRITICAL;
+	} else if (bq->batt_rca && bq->batt_soc <= 15) {
 		return POWER_SUPPLY_CAPACITY_LEVEL_LOW;
-	else if (bq->batt_fd) {
+	} else if (bq->batt_fd && bq->batt_soc <= 15) {
 #ifdef CONFIG_FACTORY_BUILD
 		return POWER_SUPPLY_CAPACITY_LEVEL_CRITICAL;
 #else
@@ -1406,18 +1410,19 @@ static enum power_supply_property fg_props[] = {
 	POWER_SUPPLY_PROP_TIME_OT,
 };
 
-#define SHUTDOWN_DELAY_VOL 3300
+#define SHUTDOWN_DELAY_VOL 3410
 static int fg_get_property(struct power_supply *psy,
 			   enum power_supply_property psp,
 			   union power_supply_propval *val)
 {
 	struct bq_fg_chip *bq = power_supply_get_drvdata(psy);
-	int ret, status;
+	int ret, status = POWER_SUPPLY_STATUS_UNKNOWN;
 	u16 flags;
 	static int ov_count[FG_MAX_INDEX];
 	int vbat_mv;
 	static bool shutdown_delay_cancel[FG_MAX_INDEX];
 	static bool last_shutdown_delay[FG_MAX_INDEX];
+	static bool last_shutdown_soc[FG_MAX_INDEX];
 	union power_supply_propval pval = {
 		0,
 	};
@@ -1479,17 +1484,17 @@ static int fg_get_property(struct power_supply *psy,
 		if (bq->shutdown_delay_enable) {
 			if (val->intval == 0) {
 				vbat_mv = fg_read_volt(bq);
-				if (bq->batt_psy) {
-					power_supply_get_property(
-						bq->batt_psy,
-						POWER_SUPPLY_PROP_STATUS,
-						&pval);
+				if (bq->batt_psy &&
+				    !power_supply_get_property(
+					    bq->batt_psy,
+					    POWER_SUPPLY_PROP_STATUS,
+					    &pval))
 					status = pval.intval;
-				}
 				if (vbat_mv > SHUTDOWN_DELAY_VOL &&
 				    status != POWER_SUPPLY_STATUS_CHARGING) {
 					bq->shutdown_delay = true;
 					val->intval = 1;
+					bq->shutdown_soc = false;
 				} else if (status ==
 						   POWER_SUPPLY_STATUS_CHARGING &&
 					   bq->shutdown_delay) {
@@ -1497,20 +1502,64 @@ static int fg_get_property(struct power_supply *psy,
 					shutdown_delay_cancel[bq->fg_index] =
 						true;
 					val->intval = 1;
+					bq->shutdown_soc = false;
 				} else {
 					bq->shutdown_delay = false;
-					if (shutdown_delay_cancel[bq->fg_index])
-						val->intval = 1;
+					if (status ==
+					    POWER_SUPPLY_STATUS_CHARGING) {
+						bq->shutdown_soc = false;
+						if (shutdown_delay_cancel[bq->fg_index])
+							val->intval = 1;
+					} else if (status !=
+						   POWER_SUPPLY_STATUS_UNKNOWN) {
+						shutdown_delay_cancel[bq->fg_index] =
+							false;
+						bq->shutdown_soc = true;
+						bq_dbg(PR_OEM,
+						       "soc0 shutdown now\n");
+					}
 				}
 			} else {
 				bq->shutdown_delay = false;
 				shutdown_delay_cancel[bq->fg_index] = false;
+				bq->shutdown_soc = false;
 			}
 
 			if (last_shutdown_delay[bq->fg_index] !=
-			    bq->shutdown_delay) {
+				    bq->shutdown_delay ||
+			    last_shutdown_soc[bq->fg_index] !=
+				    bq->shutdown_soc) {
 				last_shutdown_delay[bq->fg_index] =
 					bq->shutdown_delay;
+				last_shutdown_soc[bq->fg_index] =
+					bq->shutdown_soc;
+				if (bq->fg_psy)
+					power_supply_changed(bq->fg_psy);
+			}
+		} else {
+			if (val->intval == 0) {
+				if (bq->batt_psy &&
+				    !power_supply_get_property(
+					    bq->batt_psy,
+					    POWER_SUPPLY_PROP_STATUS,
+					    &pval))
+					status = pval.intval;
+				if (status == POWER_SUPPLY_STATUS_CHARGING) {
+					bq->shutdown_soc = false;
+				} else if (status !=
+					   POWER_SUPPLY_STATUS_UNKNOWN) {
+					bq->shutdown_soc = true;
+					bq_dbg(PR_OEM,
+					       "soc0 shutdown now (no delay)\n");
+				}
+			} else {
+				bq->shutdown_soc = false;
+			}
+
+			if (last_shutdown_soc[bq->fg_index] !=
+			    bq->shutdown_soc) {
+				last_shutdown_soc[bq->fg_index] =
+					bq->shutdown_soc;
 				if (bq->fg_psy)
 					power_supply_changed(bq->fg_psy);
 			}
@@ -2846,6 +2895,7 @@ static int bq_fg_probe(struct i2c_client *client,
 	bq->fake_temp = -EINVAL;
 	bq->fake_volt = -EINVAL;
 	bq->fake_chip_ok = -EINVAL;
+	bq->shutdown_soc = false;
 #if (defined CONFIG_DUAL_FUEL_GAUGE_BQ27Z561)
 	FG_REPORT_FULL_SOC = FG_REPORT_FULL_SOC_DEVICE;
 #else
