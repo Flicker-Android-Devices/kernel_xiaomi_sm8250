@@ -1722,7 +1722,11 @@ out:
 
 static int ufshcd_clock_scaling_prepare(struct ufs_hba *hba)
 {
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	#define DOORBELL_CLR_TOUT_US		(40 * 1000 * 1000) /* 40 sec */
+#else
 	#define DOORBELL_CLR_TOUT_US		(1000 * 1000) /* 1 sec */
+#endif
 	int ret = 0;
 	/*
 	 * make sure that there are no outstanding requests when
@@ -4620,6 +4624,22 @@ int ufshcd_read_device_desc(struct ufs_hba *hba, u8 *buf, u32 size)
 {
 	return ufshcd_read_desc(hba, QUERY_DESC_IDN_DEVICE, 0, buf, size);
 }
+
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+int ufshcd_read_health_desc(struct ufs_hba *hba, u8 *buf, u32 size)
+{
+	return ufshcd_read_desc(hba, QUERY_DESC_IDN_HEALTH, 0, buf, size);
+}
+
+int ufshcd_get_hynix_hr(struct scsi_device *sdev, u8 *buf, u32 size)
+{
+	struct ufs_hba *hba;
+
+	hba = shost_priv(sdev->host);
+	size = QUERY_DESC_HEALTH_DEF_SIZE;
+	return ufshcd_read_desc(hba, QUERY_DESC_IDN_HEALTH, 0, buf, size);
+}
+#endif
 
 /**
  * ufshcd_read_string_desc - read string descriptor
@@ -8688,6 +8708,10 @@ static int ufshcd_quirk_tune_host_pa_tactivate(struct ufs_hba *hba)
 	u32 pa_tactivate, peer_pa_tactivate;
 	u32 pa_tactivate_us, peer_pa_tactivate_us;
 	u8 gran_to_us_table[] = {1, 4, 8, 16, 32, 100};
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	u32 pa_hibern8time_quirk_enabled =
+		hba->dev_quirks & UFS_DEVICE_QUIRK_PA_SYNCLENGTH;
+#endif
 
 	ret = ufshcd_dme_get(hba, UIC_ARG_MIB(PA_GRANULARITY),
 				  &granularity);
@@ -8735,6 +8759,14 @@ static int ufshcd_quirk_tune_host_pa_tactivate(struct ufs_hba *hba)
 		ret = ufshcd_dme_peer_set(hba, UIC_ARG_MIB(PA_TACTIVATE),
 					  new_peer_pa_tactivate);
 	}
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	if (pa_hibern8time_quirk_enabled) {
+		ret = ufshcd_dme_peer_set(hba, UIC_ARG_MIB(0x15D0), 0x4F);
+		if (ret)
+			goto out;
+		ret = ufshcd_dme_peer_set(hba, UIC_ARG_MIB(0x1552), 0x4F);
+	}
+#endif
 
 out:
 	return ret;
@@ -8843,6 +8875,50 @@ void ufshcd_apply_pm_quirks(struct ufs_hba *hba)
 	}
 }
 EXPORT_SYMBOL(ufshcd_apply_pm_quirks);
+
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+static char serial[QUERY_DESC_MAX_SIZE] = {0};
+
+char *ufs_get_serial(void)
+{
+	return serial;
+}
+
+static int ufs_init_serial(struct ufs_hba *hba)
+{
+	int err, i;
+	u8 model_index;
+	u8 str_desc_buf[QUERY_DESC_MAX_SIZE + 1];
+	u8 desc_buf[QUERY_DESC_DEVICE_DEF_SIZE];
+
+	err = ufshcd_read_device_desc(hba, desc_buf,
+				      QUERY_DESC_DEVICE_DEF_SIZE);
+	if (err) {
+		pr_err("read device_desc failed\n");
+		goto out;
+	}
+
+	/* SerialNumber */
+	model_index = desc_buf[DEVICE_DESC_PARAM_SN];
+	memset(str_desc_buf, 0, QUERY_DESC_MAX_SIZE);
+	err = ufshcd_read_string_desc(hba, model_index, str_desc_buf,
+				      QUERY_DESC_MAX_SIZE, false);
+	if (err)
+		goto out;
+
+	for (i = 2;
+	     i < str_desc_buf[QUERY_DESC_LENGTH_OFFSET] &&
+	     i < QUERY_DESC_MAX_SIZE / 2;
+	     i += 2) {
+		snprintf(serial + i * 2 - 4, 5, "%02x%02x",
+			 str_desc_buf[i], str_desc_buf[i + 1]);
+	}
+	pr_info("SerialNumber:%s\n", serial);
+
+out:
+	return err;
+}
+#endif
 
 /**
  * ufshcd_set_dev_ref_clk - set the device bRefClkFreq
@@ -9059,6 +9135,9 @@ reinit:
 
 	ufs_fixup_device_setup(hba, &card);
 	ufshcd_tune_unipro_params(hba);
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	ufs_init_serial(hba);
+#endif
 
 	ufshcd_apply_pm_quirks(hba);
 	if (card.wspecversion < 0x300) {
@@ -9128,11 +9207,13 @@ reinit:
 
 	ufshcd_wb_config(hba);
 
+#ifndef CONFIG_TARGET_PRODUCT_XIAOMI
 	/*
 	 * Enable auto hibern8 if supported, after full host and
 	 * device initialization.
 	 */
 	ufshcd_set_auto_hibern8_timer(hba);
+#endif
 
 	/*
 	 * If we are in error handling context or in power management callbacks
@@ -9172,6 +9253,14 @@ reinit:
 		scsi_scan_host(hba->host);
 		pm_runtime_put_sync(hba->dev);
 	}
+
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	/*
+	 * Enable auto hibern8 if supported, after full host and
+	 * device initialization.
+	 */
+	ufshcd_set_auto_hibern8_timer(hba);
+#endif
 
 out:
 	if (ret) {
