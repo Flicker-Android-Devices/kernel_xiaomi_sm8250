@@ -2303,8 +2303,6 @@ start:
 			if (queue_work(hba->clk_gating.clk_gating_workq,
 				       &hba->clk_gating.ungate_work))
 				ufshcd_scsi_block_requests(hba);
-		} else {
-			ufshcd_panic_ungate_work(hba);
 		}
 #else
 		if (queue_work(hba->clk_gating.clk_gating_workq,
@@ -2324,16 +2322,26 @@ start:
 
 		ufs_spin_unlock_irqrestore(hba->host->host_lock, flags);
 #ifdef CONFIG_TARGET_PRODUCT_XIAOMI
-		if (!oops_in_progress)
+		if (!oops_in_progress) {
 			flush_work(&hba->clk_gating.ungate_work);
-		else
+			/* Make sure state is CLKS_ON before returning */
+			ufs_spin_lock_irqsave(hba->host->host_lock, flags);
+			goto start;
+		} else {
 			ufshcd_panic_ungate_work(hba);
+			ufs_spin_lock_irqsave(hba->host->host_lock, flags);
+			if (hba->clk_gating.state != CLKS_ON) {
+				rc = -EIO;
+				hba->clk_gating.active_reqs--;
+			}
+			break;
+		}
 #else
 		flush_work(&hba->clk_gating.ungate_work);
-#endif
 		/* Make sure state is CLKS_ON before returning */
 		ufs_spin_lock_irqsave(hba->host->host_lock, flags);
 		goto start;
+#endif
 	default:
 		dev_err(hba->dev, "%s: clk gating is in invalid state %d\n",
 				__func__, hba->clk_gating.state);
@@ -2770,20 +2778,6 @@ start:
 #ifdef CONFIG_TARGET_PRODUCT_XIAOMI
 		if (!oops_in_progress)
 			schedule_work(&hba->hibern8_on_idle.exit_work);
-		else {
-			int ret;
-
-			ret = ufshcd_uic_hibern8_exit(hba);
-			if (!ret) {
-				ufshcd_set_link_active(hba);
-				if (ufshcd_is_hibern8_on_idle_allowed(hba))
-					hba->hibern8_on_idle.state = HIBERN8_EXITED;
-			} else {
-				dev_err(hba->dev, "%s: ufshcd_uic_hibern8_exit failed %d\n",
-					__func__, ret);
-				goto out;
-			}
-		}
 #else
 		schedule_work(&hba->hibern8_on_idle.exit_work);
 #endif
@@ -2796,18 +2790,38 @@ start:
 			rc = -EAGAIN;
 			hba->hibern8_on_idle.active_reqs--;
 			break;
-		} else {
-			ufs_spin_unlock_irqrestore(hba->host->host_lock, flags);
+		}
 #ifdef CONFIG_TARGET_PRODUCT_XIAOMI
-			if (!oops_in_progress)
-				flush_work(&hba->hibern8_on_idle.exit_work);
-#else
+		if (!oops_in_progress) {
+			ufs_spin_unlock_irqrestore(hba->host->host_lock, flags);
 			flush_work(&hba->hibern8_on_idle.exit_work);
-#endif
 			/* Make sure state is HIBERN8_EXITED before returning */
 			ufs_spin_lock_irqsave(hba->host->host_lock, flags);
 			goto start;
+		} else {
+			int ret = ufshcd_is_link_hibern8(hba) ?
+				  ufshcd_uic_hibern8_exit(hba) : 0;
+
+			if (!ret) {
+				ufshcd_set_link_active(hba);
+				if (ufshcd_is_hibern8_on_idle_allowed(hba))
+					hba->hibern8_on_idle.state =
+						HIBERN8_EXITED;
+			} else {
+				dev_err(hba->dev, "%s: ufshcd_uic_hibern8_exit failed %d\n",
+					__func__, ret);
+				rc = ret;
+				hba->hibern8_on_idle.active_reqs--;
+			}
+			break;
 		}
+#else
+		ufs_spin_unlock_irqrestore(hba->host->host_lock, flags);
+		flush_work(&hba->hibern8_on_idle.exit_work);
+		/* Make sure state is HIBERN8_EXITED before returning */
+		ufs_spin_lock_irqsave(hba->host->host_lock, flags);
+		goto start;
+#endif
 	default:
 		dev_err(hba->dev, "%s: H8 is in invalid state %d\n",
 				__func__, hba->hibern8_on_idle.state);
@@ -5303,7 +5317,12 @@ static int ufshcd_uic_pwr_ctrl(struct ufs_hba *hba, struct uic_command *cmd)
 	bool reenable_intr = false;
 	int wait_retries = 6; /* Allows 3secs max wait time */
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	if (!oops_in_progress)
+		mutex_lock(&hba->uic_cmd_mutex);
+#else
 	mutex_lock(&hba->uic_cmd_mutex);
+#endif
 	init_completion(&uic_async_done);
 	ufshcd_add_delay_before_dme_cmd(hba);
 
@@ -5461,7 +5480,12 @@ out:
 	if (reenable_intr)
 		ufshcd_enable_intr(hba, UIC_COMMAND_COMPL);
 	ufs_spin_unlock_irqrestore(hba->host->host_lock, flags);
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	if (!oops_in_progress)
+		mutex_unlock(&hba->uic_cmd_mutex);
+#else
 	mutex_unlock(&hba->uic_cmd_mutex);
+#endif
 	return ret;
 }
 

@@ -223,11 +223,8 @@ static int _block2mtd_write(struct block2mtd_dev *dev, const u_char *buf,
 #ifdef CONFIG_TARGET_PRODUCT_XIAOMI
 static void diskio_done(struct scsi_cmnd *scmd)
 {
-	int i = 0;
 	struct scsi_sense_hdr sshr;
 
-	for (i = 0; i < scmd->sdb.table.nents; i++)
-		put_page(mtd_pages[i]);
 	scsi_normalize_sense(scmd->sense_buffer, sizeof(struct scsi_sense_hdr), &sshr);
 	scsi_put_command(scmd);
 	pr_info("block2mtd panic write: diskio done\n");
@@ -324,7 +321,7 @@ static int do_io(int cmd, struct block_device *bdev, const u_char *buf,
 	if (!sector_size)
 		return ERR_PARAM;
 
-	if (offset < 0xffffffff || len < 0xffff) {
+	if (offset < 0xffffffff && len < 0xffff) {
 		if (cmd == DISK_READ) {
 			cdb[0] = 0x28;
 		} else if (cmd == DISK_WRITE) {
@@ -419,6 +416,8 @@ static int do_io(int cmd, struct block_device *bdev, const u_char *buf,
 
 	ret = scmd->device->host->hostt->queuecommand(scmd->device->host, scmd);
 	pr_info("queuecommand return %x\n", ret);
+	if (!ret)
+		mdelay(10);
 
 	return ret;
 }
@@ -428,8 +427,8 @@ static int _block2mtd_panic_write(struct block2mtd_dev *dev, const u_char *buf,
 		loff_t to, size_t len, size_t *retlen)
 {
 	int index = to >> PAGE_SHIFT;
-	int offset = (to & ~PAGE_MASK) ? 1 : 0;
-	int ret = 0;
+	u64 offset = (to & ~PAGE_MASK) ? 1 : 0;
+	int ret = 0, sync_ret = 0;
 	sector_t lba = 0;
 	struct block_device *bdev = dev->blkdev;
 	struct scsi_device *sdev;
@@ -449,11 +448,11 @@ static int _block2mtd_panic_write(struct block2mtd_dev *dev, const u_char *buf,
 		pr_err("block2mtd_panic_write error ret: 0x%x\n", ret);
 	else
 		*retlen = len;
-	ret = do_sync(DISK_WRITE, dev->blkdev, len);
-	if (ret != 0)
-		pr_err("block2mtd_panic disk sync error ret: 0x%x\n", ret);
+	sync_ret = do_sync(DISK_WRITE, dev->blkdev, len);
+	if (sync_ret != 0)
+		pr_err("block2mtd_panic disk sync error ret: 0x%x\n", sync_ret);
 
-	return ret;
+	return ret ? ret : sync_ret;
 }
 #endif
 
