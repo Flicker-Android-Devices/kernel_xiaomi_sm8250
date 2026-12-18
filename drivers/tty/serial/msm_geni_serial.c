@@ -2450,6 +2450,11 @@ static void msm_geni_serial_shutdown(struct uart_port *uport)
 		msm_geni_serial_stop_tx(uport);
 	}
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	if (likely(!uart_console(uport)))
+		disable_irq(uport->irq);
+#endif
+
 	if (!uart_console(uport)) {
 		if (msm_port->ioctl_count) {
 			int i;
@@ -2604,6 +2609,10 @@ static int msm_geni_serial_startup(struct uart_port *uport)
 	 */
 	if (uart_console(uport))
 		enable_irq(uport->irq);
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	else
+		enable_irq(uport->irq);
+#endif
 
 	if (msm_port->wakeup_irq > 0) {
 		msm_port->wakeup_irq_wq = alloc_workqueue("%s", WQ_HIGHPRI, 1,
@@ -3186,10 +3195,22 @@ OF_EARLYCON_DECLARE(msm_geni_serial, "qcom,msm-geni-console",
 
 static int console_register(struct uart_driver *drv)
 {
+#if defined(CONFIG_TARGET_PRODUCT_XIAOMI) && defined(CONFIG_FASTBOOT_CMD_CTRL_UART)
+	if (!is_early_cons_enabled) {
+		pr_info("ignore console register\n");
+		return 0;
+	}
+#endif
 	return uart_register_driver(drv);
 }
 static void console_unregister(struct uart_driver *drv)
 {
+#if defined(CONFIG_TARGET_PRODUCT_XIAOMI) && defined(CONFIG_FASTBOOT_CMD_CTRL_UART)
+	if (!is_early_cons_enabled) {
+		pr_info("ignore console unregister\n");
+		return;
+	}
+#endif
 	uart_unregister_driver(drv);
 }
 
@@ -3430,6 +3451,15 @@ static int msm_geni_serial_probe(struct platform_device *pdev)
 		return -ENODEV;
 	}
 
+#if defined(CONFIG_TARGET_PRODUCT_XIAOMI) && defined(CONFIG_FASTBOOT_CMD_CTRL_UART)
+	/* If earlycon is not enabled, ignore console driver probe */
+	if (!is_early_cons_enabled &&
+	    !strcmp(id->compatible, "qcom,msm-geni-console")) {
+		pr_info("ignore cons prob\n");
+		return -ENODEV;
+	}
+#endif
+
 	if (pdev->dev.of_node) {
 		if (drv->cons) {
 			line = of_alias_get_id(pdev->dev.of_node, "serial");
@@ -3641,6 +3671,15 @@ static int msm_geni_serial_probe(struct platform_device *pdev)
 							__func__, ret);
 		goto exit_wakeup_unregister;
 	}
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	if (likely(!uart_console(uport))) {
+		/*
+		 * irq should disable untill msm_geni_serial_port_setup
+		 * called in msm_geni_serial_startup.
+		 */
+		disable_irq(uport->irq);
+	}
+#endif
 
 	uport->private_data = (void *)drv;
 	platform_set_drvdata(pdev, dev_port);
