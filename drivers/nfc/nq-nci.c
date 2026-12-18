@@ -106,6 +106,24 @@ static struct notifier_block nfcc_notifier = {
 
 unsigned int	disable_ctrl;
 
+#if defined(CONFIG_TARGET_PRODUCT_XIAOMI) && defined(CONFIG_DISABLE_NCI_DEBUG)
+#define MAX_I2C_DUMP_SIZE 512
+static void print_nci_buffer(struct nqx_dev *nqx_dev, const char *dir,
+			     const unsigned char *buf, int len)
+{
+	unsigned char output[MAX_I2C_DUMP_SIZE * 2 + 1];
+	int i;
+
+	if (len > MAX_I2C_DUMP_SIZE)
+		len = MAX_I2C_DUMP_SIZE - 1;
+
+	for (i = 0; i < len; i++)
+		snprintf(output + i * 2, 3, "%02x ", buf[i]);
+
+	dev_warn(&nqx_dev->client->dev, "%3d %s %s\n", len, dir, output);
+}
+#endif
+
 static void nqx_init_stat(struct nqx_dev *nqx_dev)
 {
 	nqx_dev->count_irq = 0;
@@ -341,6 +359,9 @@ static ssize_t nfc_read(struct file *filp, char __user *buf,
 		dev_dbg(&nqx_dev->client->dev, "%s : NfcNciRx %x %x %x\n",
 			__func__, tmp[0], tmp[1], tmp[2]);
 #endif
+#if defined(CONFIG_TARGET_PRODUCT_XIAOMI) && defined(CONFIG_DISABLE_NCI_DEBUG)
+	print_nci_buffer(nqx_dev, "<", tmp, ret);
+#endif
 	if (copy_to_user(buf, tmp, ret)) {
 		dev_warn(&nqx_dev->client->dev,
 			"%s : failed to copy to user space\n", __func__);
@@ -382,6 +403,9 @@ static ssize_t nfc_write(struct file *filp, const char __user *buf,
 		ret = PTR_ERR(tmp);
 		goto out;
 	}
+#if defined(CONFIG_TARGET_PRODUCT_XIAOMI) && defined(CONFIG_DISABLE_NCI_DEBUG)
+	print_nci_buffer(nqx_dev, ">", tmp, count);
+#endif
 
 	retry_cnt = 0;
 	while (retry_cnt < MAX_RETRY_COUNT &&
@@ -452,6 +476,9 @@ static int sn100_ese_pwr(struct nqx_dev *nqx_dev, unsigned long arg)
 {
 	int r = -1;
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	dev_warn(&nqx_dev->client->dev, "%s : enter, arg=%lu\n", __func__, arg);
+#endif
 	if (arg == ESE_POWER_ON) {
 		/**
 		 * Let's store the NFC VEN pin state
@@ -463,23 +490,46 @@ static int sn100_ese_pwr(struct nqx_dev *nqx_dev, unsigned long arg)
 		nqx_dev->nfc_ven_enabled =
 			gpio_get_value(nqx_dev->en_gpio);
 		if (!nqx_dev->nfc_ven_enabled) {
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+			dev_warn(&nqx_dev->client->dev,
+				 "%s : eSE HAL service setting en_gpio HIGH\n",
+				 __func__);
+#else
 			dev_dbg(&nqx_dev->client->dev, "eSE HAL service setting en_gpio HIGH\n");
+#endif
 			gpio_set_value(nqx_dev->en_gpio, 1);
 			/* hardware dependent delay */
 			usleep_range(1000, 1100);
 		} else {
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+			dev_warn(&nqx_dev->client->dev,
+				 "%s : en_gpio already HIGH\n", __func__);
+#else
 			dev_dbg(&nqx_dev->client->dev, "en_gpio already HIGH\n");
+#endif
 		}
 		nqx_dev->is_ese_session_active = true;
 		r = 0;
 	} else if (arg == ESE_POWER_OFF) {
 		if (!nqx_dev->nfc_ven_enabled) {
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+			dev_warn(&nqx_dev->client->dev,
+				 "%s : NFC not enabled, disabling en_gpio\n",
+				 __func__);
+#else
 			dev_dbg(&nqx_dev->client->dev, "NFC not enabled, disabling en_gpio\n");
+#endif
 			gpio_set_value(nqx_dev->en_gpio, 0);
 			/* hardware dependent delay */
 			usleep_range(1000, 1100);
 		} else {
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+			dev_warn(&nqx_dev->client->dev,
+				 "%s : keep en_gpio high as NFC is enabled\n",
+				 __func__);
+#else
 			dev_dbg(&nqx_dev->client->dev, "keep en_gpio high as NFC is enabled\n");
+#endif
 		}
 		nqx_dev->is_ese_session_active = false;
 		r = 0;
@@ -519,6 +569,10 @@ static int sn100_ese_pwr(struct nqx_dev *nqx_dev, unsigned long arg)
 	} else if (arg == ESE_POWER_STATE) {
 		// eSE power state
 		r = gpio_get_value(nqx_dev->en_gpio);
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+		dev_warn(&nqx_dev->client->dev, "%s : VEN status = %d\n",
+			 __func__, r);
+#endif
 	}
 	return r;
 }
@@ -775,8 +829,13 @@ static int nfc_open(struct inode *inode, struct file *filp)
 
 	mutex_unlock(&nqx_dev->dev_ref_mutex);
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	dev_warn(&nqx_dev->client->dev, "%s: (%d,%d) %d\n", __func__,
+		 imajor(inode), iminor(inode), nqx_dev->dev_ref_count);
+#else
 	dev_dbg(&nqx_dev->client->dev,
 			"%s: %d,%d\n", __func__, imajor(inode), iminor(inode));
+#endif
 	return 0;
 }
 
@@ -801,6 +860,10 @@ static int nfc_close(struct inode *inode, struct file *filp)
 
 	mutex_unlock(&nqx_dev->dev_ref_mutex);
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	dev_warn(&nqx_dev->client->dev, "%s: dev_ref_count = %d\n", __func__,
+		 nqx_dev->dev_ref_count);
+#endif
 	filp->private_data = NULL;
 
 	return 0;
@@ -824,6 +887,9 @@ int nfc_ioctl_power_states(struct file *filp, unsigned long arg)
 	int r = 0;
 	struct nqx_dev *nqx_dev = filp->private_data;
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	dev_warn(&nqx_dev->client->dev, "%s : enter, arg=%lu\n", __func__, arg);
+#endif
 	if (arg == NFC_POWER_OFF) {
 		/*
 		 * We are attempting a hardware reset so let us disable
@@ -848,7 +914,12 @@ int nfc_ioctl_power_states(struct file *filp, unsigned long arg)
 				dev_dbg(&nqx_dev->client->dev, "keeping en_gpio high\n");
 			}
 		} else {
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+			dev_warn(&nqx_dev->client->dev,
+				 "%s : set en_gpio to low\n", __func__);
+#else
 			dev_dbg(&nqx_dev->client->dev, "ese_gpio invalid, set en_gpio to low\n");
+#endif
 			gpio_set_value(nqx_dev->en_gpio, 0);
 			usleep_range(10000, 10100);
 		}
@@ -867,6 +938,10 @@ int nfc_ioctl_power_states(struct file *filp, unsigned long arg)
 			gpio_set_value(nqx_dev->firm_gpio, 0);
 			usleep_range(10000, 10100);
 		}
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+		dev_warn(&nqx_dev->client->dev, "%s : set en_gpio to high\n",
+			 __func__);
+#endif
 		gpio_set_value(nqx_dev->en_gpio, 1);
 		usleep_range(10000, 10100);
 		if (nqx_dev->pdata->clk_pin_voting) {
@@ -887,6 +962,10 @@ int nfc_ioctl_power_states(struct file *filp, unsigned long arg)
 				return -EBUSY; /* Device or resource busy */
 			}
 		}
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+		dev_err(&nqx_dev->client->dev,
+			"%s: set FW download mode, reset VEN\n", __func__);
+#endif
 		gpio_set_value(nqx_dev->en_gpio, 1);
 		usleep_range(10000, 10100);
 		if (gpio_is_valid(nqx_dev->firm_gpio)) {
@@ -902,7 +981,12 @@ int nfc_ioctl_power_states(struct file *filp, unsigned long arg)
 		 * Setting firmware download gpio to HIGH for SN100U
 		 * before FW download start
 		 */
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+		dev_warn(&nqx_dev->client->dev, "%s : SN100 fw gpio HIGH\n",
+			 __func__);
+#else
 		dev_dbg(&nqx_dev->client->dev, "SN100 fw gpio HIGH\n");
+#endif
 		if (gpio_is_valid(nqx_dev->firm_gpio)) {
 			gpio_set_value(nqx_dev->firm_gpio, 1);
 			usleep_range(10000, 10100);
@@ -914,7 +998,12 @@ int nfc_ioctl_power_states(struct file *filp, unsigned long arg)
 		 * Setting firmware download gpio to LOW for SN100U
 		 * FW download finished
 		 */
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+		dev_warn(&nqx_dev->client->dev, "%s : SN100 fw gpio LOW\n",
+			 __func__);
+#else
 		dev_dbg(&nqx_dev->client->dev, "SN100 fw gpio LOW\n");
+#endif
 		if (gpio_is_valid(nqx_dev->firm_gpio)) {
 			gpio_set_value(nqx_dev->firm_gpio, 0);
 			usleep_range(10000, 10100);
@@ -1012,6 +1101,9 @@ static long nfc_ioctl(struct file *pfile, unsigned int cmd,
 	if (!nqx_dev)
 		return -ENODEV;
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	dev_warn(&nqx_dev->client->dev, "%s : enter, arg=%lu\n", __func__, arg);
+#endif
 	switch (cmd) {
 	case NFC_SET_PWR:
 		r = nfc_ioctl_power_states(pfile, arg);
@@ -1059,6 +1151,7 @@ static const struct file_operations nfc_dev_fops = {
 #endif
 };
 
+#ifndef CONFIG_TARGET_PRODUCT_XIAOMI
 /*
  * function: get_nfcc_hw_info()
  *
@@ -1187,6 +1280,7 @@ err_nfcc_hw_info:
 
 	return ret;
 }
+#endif
 
 /* Check for availability of NQ_ NFC controller hardware */
 static int nfcc_hw_check(struct i2c_client *client, struct nqx_dev *nqx_dev)
@@ -1194,6 +1288,12 @@ static int nfcc_hw_check(struct i2c_client *client, struct nqx_dev *nqx_dev)
 	int ret = 0;
 
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	int gpio_retry_count = 0;
+	int send_retry_count = 0;
+	unsigned char reset_ntf_len = 0;
+	char *nci_reset_ntf = NULL;
+#endif
 	unsigned int enable_gpio = nqx_dev->en_gpio;
 	char *nci_reset_cmd = NULL;
 	char *nci_reset_rsp = NULL;
@@ -1212,6 +1312,13 @@ static int nfcc_hw_check(struct i2c_client *client, struct nqx_dev *nqx_dev)
 		ret = -ENOMEM;
 		goto done;
 	}
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	nci_reset_ntf = kzalloc(NCI_RESET_NTF_LEN + 1, GFP_DMA | GFP_KERNEL);
+	if (!nci_reset_ntf) {
+		ret = -ENOMEM;
+		goto done;
+	}
+#endif
 	nci_get_version_cmd = kzalloc(NCI_GET_VERSION_CMD_LEN + 1,
 					GFP_DMA | GFP_KERNEL);
 	if (!nci_get_version_cmd) {
@@ -1226,10 +1333,22 @@ static int nfcc_hw_check(struct i2c_client *client, struct nqx_dev *nqx_dev)
 		goto done;
 	}
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+reset_enable_gpio:
+	dev_err(&client->dev,
+		"%s: - reset NFCC 1 - pull down and pull up VEN\n", __func__);
+	/* making sure that the NFCC starts in a clean state. */
+#ifdef NQ_READ_INT
+	gpio_set_value(enable_gpio, 1);/* HPD : Enable*/
+	/* hardware dependent delay */
+	usleep_range(10000, 10100);
+#endif
+#else
 	/* making sure that the NFCC starts in a clean state. */
 	gpio_set_value(enable_gpio, 1);/* HPD : Enable*/
 	/* hardware dependent delay */
 	usleep_range(10000, 10100);
+#endif
 	gpio_set_value(enable_gpio, 0);/* ULPM: Disable */
 	/* hardware dependent delay */
 	usleep_range(10000, 10100);
@@ -1244,13 +1363,38 @@ static int nfcc_hw_check(struct i2c_client *client, struct nqx_dev *nqx_dev)
 	/* send NCI CORE RESET CMD with Keep Config parameters */
 	ret = i2c_master_send(client, nci_reset_cmd, NCI_RESET_CMD_LEN);
 	if (ret < 0) {
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+		dev_err(&client->dev,
+			"%s: - i2c_master_send core reset Error, retry\n",
+			__func__);
+
+		if (send_retry_count < MAX_RETRY_COUNT) {
+			send_retry_count += 1;
+			goto reset_enable_gpio;
+		} else {
+			dev_err(&client->dev,
+				"%s: - send core reset retry Max times, go on\n",
+				__func__);
+			nqx_dev->nqx_info.info.chip_type = NFCC_SN100_A;
+			nqx_dev->nqx_info.info.rom_version = 0;
+			nqx_dev->nqx_info.info.fw_minor = 0;
+			nqx_dev->nqx_info.info.fw_major = 0;
+			goto err_nfcc_reset_failed;
+		}
+#else
 		dev_err(&client->dev,
 		"%s: - i2c_master_send core reset Error\n", __func__);
+#endif
 
 		if (gpio_is_valid(nqx_dev->firm_gpio)) {
 			gpio_set_value(nqx_dev->firm_gpio, 1);
 			usleep_range(10000, 10100);
 		}
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+		dev_err(&client->dev,
+			"%s: - reset NFCC 2 - pull down and pull up VEN\n",
+			__func__);
+#endif
 		gpio_set_value(nqx_dev->en_gpio, 0);
 		usleep_range(10000, 10100);
 		gpio_set_value(nqx_dev->en_gpio, 1);
@@ -1296,6 +1440,57 @@ static int nfcc_hw_check(struct i2c_client *client, struct nqx_dev *nqx_dev)
 		goto err_nfcc_reset_failed;
 	}
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	/* hardware dependent delay */
+	msleep(60);
+
+#ifdef NQ_READ_INT
+	ret = is_data_available_for_read(nqx_dev);
+	if (ret <= 0) {
+		nqx_disable_irq(nqx_dev);
+		goto err_nfcc_hw_check;
+	}
+#endif
+
+	/* Read Response of RESET command */
+	ret = i2c_master_recv(client, nci_reset_rsp, NCI_RESET_RSP_LEN);
+	if (ret < 0) {
+		dev_err(&client->dev, "%s: - i2c_master_recv Error\n", __func__);
+		gpio_retry_count = gpio_retry_count + 1;
+		if (gpio_retry_count < MAX_RETRY_COUNT)
+			goto reset_enable_gpio;
+		goto err_nfcc_hw_check;
+	}
+
+	/* hardware dependent delay */
+	msleep(30);
+
+#ifdef NQ_READ_INT
+	ret = is_data_available_for_read(nqx_dev);
+	if (ret <= 0) {
+		nqx_disable_irq(nqx_dev);
+		goto err_nfcc_hw_check;
+	}
+#endif
+
+	/* Read Notification of RESET command */
+	ret = i2c_master_recv(client, nci_reset_ntf, NCI_RESET_NTF_LEN);
+	if (ret < 0) {
+		dev_err(&client->dev, "%s: - i2c_master_recv Error\n", __func__);
+		goto err_nfcc_hw_check;
+	}
+
+	reset_ntf_len = 2 + nci_reset_ntf[2]; /* payload + len */
+	if (reset_ntf_len > PAYLOAD_HEADER_LENGTH) {
+		nqx_dev->nqx_info.info.chip_type =
+			nci_reset_ntf[reset_ntf_len - 3];
+		nqx_dev->nqx_info.info.rom_version =
+			nci_reset_ntf[reset_ntf_len - 2];
+		nqx_dev->nqx_info.info.fw_major =
+			nci_reset_ntf[reset_ntf_len - 1];
+		nqx_dev->nqx_info.info.fw_minor = nci_reset_ntf[reset_ntf_len];
+	}
+#else
 	ret = is_data_available_for_read(nqx_dev);
 	if (ret <= 0) {
 		nqx_disable_irq(nqx_dev);
@@ -1326,6 +1521,7 @@ static int nfcc_hw_check(struct i2c_client *client, struct nqx_dev *nqx_dev)
 			"%s: - Error in getting NFCC HW info\n", __func__);
 		goto err_nfcc_hw_check;
 	}
+#endif
 
 
 	dev_dbg(&client->dev,
@@ -1334,12 +1530,21 @@ static int nfcc_hw_check(struct i2c_client *client, struct nqx_dev *nqx_dev)
 		nci_reset_rsp[1], nci_reset_rsp[2]);
 
 err_nfcc_reset_failed:
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	dev_warn(&nqx_dev->client->dev, "NQ NFCC chip_type = %x\n",
+		 nqx_dev->nqx_info.info.chip_type);
+	dev_warn(&nqx_dev->client->dev, "NQ fw version = %x.%x.%x\n",
+		 nqx_dev->nqx_info.info.rom_version,
+		 nqx_dev->nqx_info.info.fw_major,
+		 nqx_dev->nqx_info.info.fw_minor);
+#else
 	dev_dbg(&nqx_dev->client->dev, "NQ NFCC chip_type = %x\n",
 		nqx_dev->nqx_info.info.chip_type);
 	dev_dbg(&nqx_dev->client->dev, "NQ fw version = %x.%x.%x\n",
 		nqx_dev->nqx_info.info.rom_version,
 		nqx_dev->nqx_info.info.fw_major,
 		nqx_dev->nqx_info.info.fw_minor);
+#endif
 
 	switch (nqx_dev->nqx_info.info.chip_type) {
 	case NFCC_NQ_310:
@@ -1356,8 +1561,12 @@ err_nfcc_reset_failed:
 		break;
 	case NFCC_SN100_A:
 	case NFCC_SN100_B:
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+		dev_warn(&client->dev, "%s: ## NFCC == SN100x ##\n", __func__);
+#else
 		dev_dbg(&client->dev,
 		"%s: ## NFCC == SN100x ##\n", __func__);
+#endif
 		break;
 	default:
 		dev_err(&client->dev,
@@ -1365,6 +1574,9 @@ err_nfcc_reset_failed:
 		break;
 	}
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	dev_info(&client->dev, "%s : hw check scuessfully\n", __func__);
+#endif
 	ret = 0;
 	nqx_dev->nfc_ven_enabled = true;
 	goto done;
@@ -1376,6 +1588,9 @@ err_nfcc_hw_check:
 
 done:
 	kfree(nci_reset_rsp);
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	kfree(nci_reset_ntf);
+#endif
 	kfree(nci_reset_cmd);
 	kfree(nci_get_version_cmd);
 	kfree(nci_get_version_rsp);
@@ -1434,6 +1649,9 @@ static int nfc_parse_dt(struct device *dev, struct nqx_platform_data *pdata)
 	int r = 0;
 	struct device_node *np = dev->of_node;
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	dev_err(dev, "%s : Enter\n", __func__);
+#endif
 	pdata->en_gpio = of_get_named_gpio(np, "qcom,nq-ven", 0);
 	if ((!gpio_is_valid(pdata->en_gpio)))
 		return -EINVAL;
@@ -1483,6 +1701,11 @@ static int nfc_parse_dt(struct device *dev, struct nqx_platform_data *pdata)
 
 	pdata->clkreq_gpio = of_get_named_gpio(np, "qcom,nq-clkreq", 0);
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	dev_err(dev, "%s : irq:%d, ven:%d, firm:%d, clkreq:%d\n", __func__,
+		pdata->irq_gpio, pdata->en_gpio, pdata->firm_gpio,
+		pdata->clkreq_gpio);
+#endif
 	// return success as above properties are optional
 	return 0;
 }
@@ -1512,7 +1735,11 @@ static int nqx_probe(struct i2c_client *client,
 	struct nqx_platform_data *platform_data;
 	struct nqx_dev *nqx_dev;
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	dev_warn(&client->dev, "%s: enter\n", __func__);
+#else
 	dev_dbg(&client->dev, "%s: enter\n", __func__);
+#endif
 	if (client->dev.of_node) {
 		platform_data = devm_kzalloc(&client->dev,
 			sizeof(struct nqx_platform_data), GFP_KERNEL);
