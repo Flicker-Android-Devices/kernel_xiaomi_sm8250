@@ -405,4 +405,21 @@ static inline struct sde_kms *sde_encoder_get_kms(struct drm_encoder *drm_enc)
  */
 void sde_encoder_trigger_early_wakeup(struct drm_encoder *drm_enc);
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+/**
+ * sde_encoder_vid_wait_for_active - wait Vactive region for some mark region
+ * @drm_enc:    Pointer to drm encoder structure
+ * @Return:     non zero value if wait timeout occurred
+ */
+int sde_encoder_vid_wait_for_active(struct drm_encoder *enc);
+
+bool get_sde_encoder_virt_prepare_kickoff(struct drm_connector *connector);
+
+bool get_sde_encoder_virt_ready_kickoff(struct drm_connector *connector);
+
+void set_sde_encoder_virt_prepare_kickoff(struct drm_connector *connector, bool enable);
+
+void set_sde_encoder_virt_ready_kickoff(struct drm_connector *connector, bool enable);
+#endif
+
 #endif /* __SDE_ENCODER_H__ */

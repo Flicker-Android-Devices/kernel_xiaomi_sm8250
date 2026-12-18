@@ -23,6 +23,9 @@ struct dsi_bridge {
 
 	struct dsi_display *display;
 	struct dsi_display_mode dsi_mode;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	struct mutex lock;
+#endif
 };
 
 /**

@@ -552,6 +552,10 @@ struct sde_hw_cp_cfg {
 	u32 displayh;
 	struct sde_hw_dspp *dspp[DSPP_MAX];
 	bool broadcast_disabled;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	u32 mi_dimlayer_type;
+	void *payload_clear;
+#endif
 };
 
 /**

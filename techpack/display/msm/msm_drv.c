@@ -51,6 +51,9 @@
 #include "msm_mmu.h"
 #include "sde_wb.h"
 #include "sde_dbg.h"
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+#include "dsi/dsi_panel_mi.h"
+#endif
 
 /*
  * MSM driver version:
@@ -69,6 +72,10 @@
 #define IDLE_TIMEOUT_MS_DEFAULT		100
 
 static DEFINE_MUTEX(msm_release_lock);
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+atomic_t resume_pending;
+wait_queue_head_t resume_wait_q;
+#endif
 
 static void msm_fb_output_poll_changed(struct drm_device *dev)
 {
@@ -1883,6 +1890,20 @@ static struct drm_driver msm_driver = {
 };
 
 #ifdef CONFIG_PM_SLEEP
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+static int msm_pm_prepare(struct device *dev)
+{
+	atomic_inc(&resume_pending);
+	return 0;
+}
+
+static void msm_pm_complete(struct device *dev)
+{
+	atomic_set(&resume_pending, 0);
+	wake_up_all(&resume_wait_q);
+}
+#endif
+
 static int msm_pm_suspend(struct device *dev)
 {
 	struct drm_device *ddev;
@@ -1968,6 +1989,10 @@ static int msm_runtime_resume(struct device *dev)
 #endif
 
 static const struct dev_pm_ops msm_pm_ops = {
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	.prepare = msm_pm_prepare,
+	.complete = msm_pm_complete,
+#endif
 	SET_SYSTEM_SLEEP_PM_OPS(msm_pm_suspend, msm_pm_resume)
 	SET_RUNTIME_PM_OPS(msm_runtime_suspend, msm_runtime_resume, NULL)
 };
@@ -2223,6 +2248,10 @@ static void msm_pdev_shutdown(struct platform_device *pdev)
 		DRM_ERROR("invalid msm drm private node\n");
 		return;
 	}
+
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	dsi_panel_power_turn_off(false);
+#endif
 
 	msm_lastclose(ddev);
 

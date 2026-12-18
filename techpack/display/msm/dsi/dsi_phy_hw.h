@@ -115,6 +115,11 @@ struct dsi_phy_cfg {
 	enum dsi_phy_type phy_type;
 	unsigned long bit_clk_rate_hz;
 	u32 data_lanes;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	unsigned long clk_strength;
+	bool cphy_strength;
+	unsigned long phy_voltage;
+#endif
 };
 
 struct dsi_phy_hw;

@@ -11,6 +11,9 @@
 #include "sde_formats.h"
 #include "dsi_display.h"
 #include "sde_trace.h"
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+#include "xiaomi_frame_stat.h"
+#endif
 
 #define SDE_DEBUG_VIDENC(e, fmt, ...) SDE_DEBUG("enc%d intf%d " fmt, \
 		(e) && (e)->base.parent ? \
@@ -490,6 +493,10 @@ static void sde_encoder_phys_vid_vblank_irq(void *arg, int irq_idx)
 	if (!hw_ctl)
 		return;
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	sde_encoder_save_vsync_info(phys_enc);
+#endif
+
 	SDE_ATRACE_BEGIN("vblank_irq");
 
 	/*
@@ -516,6 +523,9 @@ static void sde_encoder_phys_vid_vblank_irq(void *arg, int irq_idx)
 		event = SDE_ENCODER_FRAME_EVENT_DONE |
 			SDE_ENCODER_FRAME_EVENT_SIGNAL_RETIRE_FENCE |
 			SDE_ENCODER_FRAME_EVENT_SIGNAL_RELEASE_FENCE;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+		frame_stat_collector(0, VBLANK_TS);
+#endif
 	}
 
 not_flushed:

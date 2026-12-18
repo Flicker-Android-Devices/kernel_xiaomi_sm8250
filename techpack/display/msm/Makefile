@@ -103,6 +103,17 @@ msm_drm-$(CONFIG_DRM_MSM_DSI) += dsi/dsi_phy.o \
 
 msm_drm-$(CONFIG_DSI_PARSER) += dsi/dsi_parser.o \
 
+ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+msm_drm-$(CONFIG_DRM_MSM_SDE) += \
+	sde/clone_cooling_device.o \
+	xiaomi_frame_stat.o
+
+msm_drm-$(CONFIG_DRM_MSM_DSI) += \
+	dsi/dsi_display_mi.o \
+	dsi/dsi_panel_mi.o \
+	dsi/mi_disp_lhbm.o
+endif
+
 msm_drm-$(CONFIG_DRM_MSM) += \
 	msm_atomic.o \
 	msm_fb.o \

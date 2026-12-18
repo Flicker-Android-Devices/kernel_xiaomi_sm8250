@@ -21,6 +21,9 @@
 #include "msm_gem.h"
 #include "msm_kms.h"
 #include "sde_trace.h"
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+#include "xiaomi_frame_stat.h"
+#endif
 
 #define MULTIPLE_CONN_DETECTED(x) (x > 1)
 
@@ -489,6 +492,14 @@ int msm_atomic_prepare_fb(struct drm_plane *plane,
 	return msm_framebuffer_prepare(new_state->fb, kms->aspace);
 }
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+extern struct device *connector_kdev;
+void complete_time_generate_event(struct drm_device *dev)
+{
+	sysfs_notify(&connector_kdev->kobj, NULL, "complete_commit_time");
+}
+#endif
+
 /* The (potentially) asynchronous part of the commit.  At this point
  * nothing can fail short of armageddon.
  */
@@ -537,6 +548,10 @@ static void complete_commit(struct msm_commit *c)
 static void _msm_drm_commit_work_cb(struct kthread_work *work)
 {
 	struct msm_commit *commit = NULL;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	ktime_t start, end;
+	s64 duration;
+#endif
 
 	if (!work) {
 		DRM_ERROR("%s: Invalid commit work data!\n", __func__);
@@ -545,9 +560,20 @@ static void _msm_drm_commit_work_cb(struct kthread_work *work)
 
 	commit = container_of(work, struct msm_commit, commit_work);
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	start = ktime_get();
+	frame_stat_collector(0, COMMIT_START_TS);
+#endif
+
 	SDE_ATRACE_BEGIN("complete_commit");
 	complete_commit(commit);
 	SDE_ATRACE_END("complete_commit");
+
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	end = ktime_get();
+	duration = ktime_to_ns(ktime_sub(end, start));
+	frame_stat_collector(duration, COMMIT_END_TS);
+#endif
 }
 
 static struct msm_commit *commit_init(struct drm_atomic_state *state,

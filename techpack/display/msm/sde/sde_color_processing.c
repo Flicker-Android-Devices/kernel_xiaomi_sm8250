@@ -19,6 +19,9 @@
 #include "sde_core_irq.h"
 #include "dsi_panel.h"
 #include "sde_hw_color_proc_common_v4.h"
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+#include "sde_connector.h"
+#endif
 
 struct sde_cp_node {
 	u32 property_id;
@@ -43,6 +46,18 @@ struct sde_cp_prop_attach {
 	u32 feature;
 	uint64_t val;
 };
+
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+struct pcc_check_info {
+	uint32_t crtc_id;
+	bool initialized;
+	struct drm_property pcc_property;
+	uint64_t pcc_val;
+	uint64_t fod_val;
+};
+
+static struct pcc_check_info pcc_info;
+#endif
 
 #define ALIGNED_OFFSET (U32_MAX & ~(LTM_GUARD_BYTES))
 
@@ -235,16 +250,62 @@ static int set_dspp_vlut_feature(struct sde_hw_dspp *hw_dspp,
 	return ret;
 }
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+extern struct drm_msm_pcc color_transform_pcc_cfg;
+static struct drm_msm_pcc pcc_cfg_clear;
+
+void sde_dspp_clear_pcc(struct sde_hw_cp_cfg *hw_cfg)
+{
+	if (!hw_cfg->payload) {
+		DRM_INFO("hw_cfg->payload in NULL\n");
+		return;
+	}
+
+	hw_cfg->payload_clear = &pcc_cfg_clear;
+
+	pcc_cfg_clear.r.c = color_transform_pcc_cfg.r.c;
+	pcc_cfg_clear.r.r = color_transform_pcc_cfg.r.r;
+	pcc_cfg_clear.r.g = color_transform_pcc_cfg.r.g;
+	pcc_cfg_clear.r.b = color_transform_pcc_cfg.r.b;
+	pcc_cfg_clear.g.c = color_transform_pcc_cfg.g.c;
+	pcc_cfg_clear.g.r = color_transform_pcc_cfg.g.r;
+	pcc_cfg_clear.g.g = color_transform_pcc_cfg.g.g;
+	pcc_cfg_clear.g.b = color_transform_pcc_cfg.g.b;
+	pcc_cfg_clear.b.c = color_transform_pcc_cfg.b.c;
+	pcc_cfg_clear.b.r = color_transform_pcc_cfg.b.r;
+	pcc_cfg_clear.b.g = color_transform_pcc_cfg.b.g;
+	pcc_cfg_clear.b.b = color_transform_pcc_cfg.b.b;
+}
+#endif
+
 static int set_dspp_pcc_feature(struct sde_hw_dspp *hw_dspp,
 				struct sde_hw_cp_cfg *hw_cfg,
 				struct sde_crtc *hw_crtc)
 {
 	int ret = 0;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	struct drm_msm_pcc *pcc_cfg;
+
+	DRM_INFO("layer_flag %d %d\n", hw_crtc->mi_dimlayer_type, hw_cfg->mi_dimlayer_type);
+#endif
 
 	if (!hw_dspp || !hw_dspp->ops.setup_pcc)
 		ret = -EINVAL;
-	else
+	else {
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+		if (hw_cfg->payload)
+			pcc_cfg = hw_cfg->payload;
+
+		if (hw_crtc->mi_dimlayer_type & MI_DIMLAYER_FOD_HBM_OVERLAY)
+			sde_dspp_clear_pcc(hw_cfg);
+		else
+			hw_cfg->payload_clear = NULL;
+
+		if (hw_cfg->payload_clear)
+			pcc_cfg = hw_cfg->payload_clear;
+#endif
 		hw_dspp->ops.setup_pcc(hw_dspp, hw_cfg);
+	}
 	return ret;
 }
 
@@ -1469,6 +1530,9 @@ static void sde_cp_crtc_setfeature(struct sde_cp_node *prop_node,
 			hw_cfg.mixer_info = hw_lm;
 			hw_cfg.displayh = num_mixers * hw_lm->cfg.out_width;
 			hw_cfg.displayv = hw_lm->cfg.out_height;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+			hw_cfg.mi_dimlayer_type = sde_crtc->mi_dimlayer_type;
+#endif
 
 			ret = set_feature(hw_dspp, &hw_cfg, sde_crtc);
 			if (ret)
@@ -1933,6 +1997,15 @@ int sde_cp_crtc_set_property(struct drm_crtc *crtc,
 	struct sde_crtc *sde_crtc = NULL;
 	int ret = 0, i = 0, dspp_cnt, lm_cnt;
 	u8 found = 0;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	bool fod_changed = false;
+
+	if (!pcc_info.initialized) {
+		pcc_info.crtc_id = crtc->base.id;
+		DRM_INFO("save primary crtc_id = %d\n", crtc->base.id);
+		pcc_info.initialized = true;
+	}
+#endif
 
 	if (!crtc || !property) {
 		DRM_ERROR("invalid crtc %pK property %pK\n", crtc, property);
@@ -1945,13 +2018,56 @@ int sde_cp_crtc_set_property(struct drm_crtc *crtc,
 		return -EINVAL;
 	}
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	if (!strncmp(property->name, "mi_fod_sync_info", sizeof("mi_fod_sync_info")) ||
+		!strncmp(property->name, "SDE_DSPP_PCC_V4", sizeof("SDE_DSPP_PCC_V4"))) {
+		pr_debug("prop_name=%s prop_id=%d prop_val=%llu, crtc_name=%s crtc_id=%d\n",
+			property->name, property->base.id, val, sde_crtc->name, crtc->base.id);
+	}
+
+	if (!strncmp(property->name, "mi_fod_sync_info", sizeof("mi_fod_sync_info"))
+		&& pcc_info.crtc_id == crtc->base.id) {
+		if ((val & MI_DIMLAYER_FOD_HBM_OVERLAY) != (pcc_info.fod_val & MI_DIMLAYER_FOD_HBM_OVERLAY)) {
+			fod_changed = true;
+			DRM_INFO("mi_fod_sync_info changed, prop_id = %d, hbm_overlay = %d\n",
+					property->base.id, val & MI_DIMLAYER_FOD_HBM_OVERLAY);
+		}
+		pcc_info.fod_val = val;
+	}
+#endif
+
 	mutex_lock(&sde_crtc->crtc_cp_lock);
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	if (!strncmp(property->name, "SDE_DSPP_PCC_V4", sizeof("SDE_DSPP_PCC_V4"))
+		&& pcc_info.crtc_id == crtc->base.id) {
+		pcc_info.pcc_val = val;
+		pcc_info.pcc_property.flags = property->flags;
+		pcc_info.pcc_property.base.id = property->base.id;
+	}
+
+	if (fod_changed) {
+		list_for_each_entry(prop_node, &sde_crtc->feature_list, feature_list) {
+			if (pcc_info.pcc_property.base.id == prop_node->property_id) {
+				found = 1;
+				break;
+			}
+		}
+	} else {
+		list_for_each_entry(prop_node, &sde_crtc->feature_list, feature_list) {
+			if (property->base.id == prop_node->property_id) {
+				found = 1;
+				break;
+			}
+		}
+	}
+#else
 	list_for_each_entry(prop_node, &sde_crtc->feature_list, feature_list) {
 		if (property->base.id == prop_node->property_id) {
 			found = 1;
 			break;
 		}
 	}
+#endif
 
 	if (!found) {
 		ret = -ENOENT;
@@ -2003,9 +2119,21 @@ int sde_cp_crtc_set_property(struct drm_crtc *crtc,
 
 	if (!val)
 		ret = sde_cp_disable_crtc_property(crtc, property, prop_node);
-	else
+	else {
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+		if (fod_changed) {
+			DRM_INFO("pcc_property enable\n");
+			ret = sde_cp_enable_crtc_property(crtc, &pcc_info.pcc_property,
+							  prop_node, pcc_info.pcc_val);
+		} else {
+			ret = sde_cp_enable_crtc_property(crtc, property,
+							  prop_node, val);
+		}
+#else
 		ret = sde_cp_enable_crtc_property(crtc, property,
 						  prop_node, val);
+#endif
+	}
 
 	if (!ret) {
 		/* remove the property from active list */
@@ -2013,6 +2141,11 @@ int sde_cp_crtc_set_property(struct drm_crtc *crtc,
 		/* Mark the feature as dirty */
 		sde_cp_update_list(prop_node, sde_crtc, true);
 	}
+
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	if (fod_changed)
+		ret = -ENOENT;
+#endif
 exit:
 	mutex_unlock(&sde_crtc->crtc_cp_lock);
 	return ret;
@@ -2199,9 +2332,24 @@ static void dspp_pcc_install_property(struct drm_crtc *crtc)
 	char feature_name[256];
 	struct sde_kms *kms = NULL;
 	struct sde_mdss_cfg *catalog = NULL;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	u32 version = 0, ltm_sw_fuse = 0;
+
+	kms = get_kms(crtc);
+	if (!kms || !kms->hw_sw_fuse) {
+		DRM_ERROR("!kms = %d\n", !kms);
+		return;
+	}
+
+	ltm_sw_fuse = sde_hw_get_ltm_sw_fuse_value(kms->hw_sw_fuse);
+	DRM_DEBUG_DRIVER("ltm_sw_fuse value: 0x%x\n", ltm_sw_fuse);
+	if (ltm_sw_fuse != SW_FUSE_ENABLE)
+		pr_info("ltm_sw_fuse is not enabled: 0x%x\n", ltm_sw_fuse);
+#else
 	u32 version;
 
 	kms = get_kms(crtc);
+#endif
 	catalog = kms->catalog;
 
 	version = catalog->dspp[0].sblk->pcc.version >> 16;
@@ -2224,9 +2372,24 @@ static void dspp_hsic_install_property(struct drm_crtc *crtc)
 	char feature_name[256];
 	struct sde_kms *kms = NULL;
 	struct sde_mdss_cfg *catalog = NULL;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	u32 version = 0, ltm_sw_fuse = 0;
+
+	kms = get_kms(crtc);
+	if (!kms || !kms->hw_sw_fuse) {
+		DRM_ERROR("!kms = %d\n", !kms);
+		return;
+	}
+
+	ltm_sw_fuse = sde_hw_get_ltm_sw_fuse_value(kms->hw_sw_fuse);
+	DRM_DEBUG_DRIVER("ltm_sw_fuse value: 0x%x\n", ltm_sw_fuse);
+	if (ltm_sw_fuse != SW_FUSE_ENABLE)
+		pr_info("ltm_sw_fuse is not enabled: 0x%x\n", ltm_sw_fuse);
+#else
 	u32 version;
 
 	kms = get_kms(crtc);
+#endif
 	catalog = kms->catalog;
 	version = catalog->dspp[0].sblk->hsic.version >> 16;
 	switch (version) {
@@ -2247,9 +2410,24 @@ static void dspp_memcolor_install_property(struct drm_crtc *crtc)
 	char feature_name[256];
 	struct sde_kms *kms = NULL;
 	struct sde_mdss_cfg *catalog = NULL;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	u32 version = 0, ltm_sw_fuse = 0;
+
+	kms = get_kms(crtc);
+	if (!kms || !kms->hw_sw_fuse) {
+		DRM_ERROR("!kms = %d\n", !kms);
+		return;
+	}
+
+	ltm_sw_fuse = sde_hw_get_ltm_sw_fuse_value(kms->hw_sw_fuse);
+	DRM_DEBUG_DRIVER("ltm_sw_fuse value: 0x%x\n", ltm_sw_fuse);
+	if (ltm_sw_fuse != SW_FUSE_ENABLE)
+		pr_info("ltm_sw_fuse is not enabled: 0x%x\n", ltm_sw_fuse);
+#else
 	u32 version;
 
 	kms = get_kms(crtc);
+#endif
 	catalog = kms->catalog;
 	version = catalog->dspp[0].sblk->memcolor.version >> 16;
 	switch (version) {
@@ -2286,9 +2464,24 @@ static void dspp_sixzone_install_property(struct drm_crtc *crtc)
 	char feature_name[256];
 	struct sde_kms *kms = NULL;
 	struct sde_mdss_cfg *catalog = NULL;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	u32 version = 0, ltm_sw_fuse = 0;
+
+	kms = get_kms(crtc);
+	if (!kms || !kms->hw_sw_fuse) {
+		DRM_ERROR("!kms = %d\n", !kms);
+		return;
+	}
+
+	ltm_sw_fuse = sde_hw_get_ltm_sw_fuse_value(kms->hw_sw_fuse);
+	DRM_DEBUG_DRIVER("ltm_sw_fuse value: 0x%x\n", ltm_sw_fuse);
+	if (ltm_sw_fuse != SW_FUSE_ENABLE)
+		pr_info("ltm_sw_fuse is not enabled: 0x%x\n", ltm_sw_fuse);
+#else
 	u32 version;
 
 	kms = get_kms(crtc);
+#endif
 	catalog = kms->catalog;
 	version = catalog->dspp[0].sblk->sixzone.version >> 16;
 	switch (version) {
@@ -2310,9 +2503,24 @@ static void dspp_vlut_install_property(struct drm_crtc *crtc)
 	char feature_name[256];
 	struct sde_kms *kms = NULL;
 	struct sde_mdss_cfg *catalog = NULL;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	u32 version = 0, ltm_sw_fuse = 0;
+
+	kms = get_kms(crtc);
+	if (!kms || !kms->hw_sw_fuse) {
+		DRM_ERROR("!kms = %d\n", !kms);
+		return;
+	}
+
+	ltm_sw_fuse = sde_hw_get_ltm_sw_fuse_value(kms->hw_sw_fuse);
+	DRM_DEBUG_DRIVER("ltm_sw_fuse value: 0x%x\n", ltm_sw_fuse);
+	if (ltm_sw_fuse != SW_FUSE_ENABLE)
+		pr_info("ltm_sw_fuse is not enabled: 0x%x\n", ltm_sw_fuse);
+#else
 	u32 version;
 
 	kms = get_kms(crtc);
+#endif
 	catalog = kms->catalog;
 	version = catalog->dspp[0].sblk->vlut.version >> 16;
 	snprintf(feature_name, ARRAY_SIZE(feature_name), "%s%d",
@@ -2336,9 +2544,24 @@ static void dspp_ad_install_property(struct drm_crtc *crtc)
 	char feature_name[256];
 	struct sde_kms *kms = NULL;
 	struct sde_mdss_cfg *catalog = NULL;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	u32 version = 0, ltm_sw_fuse = 0;
+
+	kms = get_kms(crtc);
+	if (!kms || !kms->hw_sw_fuse) {
+		DRM_ERROR("!kms = %d\n", !kms);
+		return;
+	}
+
+	ltm_sw_fuse = sde_hw_get_ltm_sw_fuse_value(kms->hw_sw_fuse);
+	DRM_DEBUG_DRIVER("ltm_sw_fuse value: 0x%x\n", ltm_sw_fuse);
+	if (ltm_sw_fuse != SW_FUSE_ENABLE)
+		pr_info("ltm_sw_fuse is not enabled: 0x%x\n", ltm_sw_fuse);
+#else
 	u32 version;
 
 	kms = get_kms(crtc);
+#endif
 	catalog = kms->catalog;
 	version = catalog->dspp[0].sblk->ad.version >> 16;
 	snprintf(feature_name, ARRAY_SIZE(feature_name), "%s%d",
@@ -2396,9 +2619,24 @@ static void dspp_ltm_install_property(struct drm_crtc *crtc)
 	char feature_name[256];
 	struct sde_kms *kms = NULL;
 	struct sde_mdss_cfg *catalog = NULL;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	u32 version = 0, ltm_sw_fuse = 0;
+
+	kms = get_kms(crtc);
+	if (!kms || !kms->hw_sw_fuse) {
+		DRM_ERROR("!kms = %d\n", !kms);
+		return;
+	}
+
+	ltm_sw_fuse = sde_hw_get_ltm_sw_fuse_value(kms->hw_sw_fuse);
+	DRM_DEBUG_DRIVER("ltm_sw_fuse value: 0x%x\n", ltm_sw_fuse);
+	if (ltm_sw_fuse != SW_FUSE_ENABLE)
+		pr_info("ltm_sw_fuse is not enabled: 0x%x\n", ltm_sw_fuse);
+#else
 	u32 version;
 
 	kms = get_kms(crtc);
+#endif
 	catalog = kms->catalog;
 	version = catalog->dspp[0].sblk->ltm.version >> 16;
 	snprintf(feature_name, ARRAY_SIZE(feature_name), "%s%d",
@@ -2513,9 +2751,24 @@ static void lm_gc_install_property(struct drm_crtc *crtc)
 	char feature_name[256];
 	struct sde_kms *kms = NULL;
 	struct sde_mdss_cfg *catalog = NULL;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	u32 version = 0, ltm_sw_fuse = 0;
+
+	kms = get_kms(crtc);
+	if (!kms || !kms->hw_sw_fuse) {
+		DRM_ERROR("!kms = %d\n", !kms);
+		return;
+	}
+
+	ltm_sw_fuse = sde_hw_get_ltm_sw_fuse_value(kms->hw_sw_fuse);
+	DRM_DEBUG_DRIVER("ltm_sw_fuse value: 0x%x\n", ltm_sw_fuse);
+	if (ltm_sw_fuse != SW_FUSE_ENABLE)
+		pr_info("ltm_sw_fuse is not enabled: 0x%x\n", ltm_sw_fuse);
+#else
 	u32 version;
 
 	kms = get_kms(crtc);
+#endif
 	catalog = kms->catalog;
 	version = catalog->mixer[0].sblk->gc.version >> 16;
 	snprintf(feature_name, ARRAY_SIZE(feature_name), "%s%d",
@@ -2536,9 +2789,24 @@ static void dspp_gamut_install_property(struct drm_crtc *crtc)
 	char feature_name[256];
 	struct sde_kms *kms = NULL;
 	struct sde_mdss_cfg *catalog = NULL;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	u32 version = 0, ltm_sw_fuse = 0;
+
+	kms = get_kms(crtc);
+	if (!kms || !kms->hw_sw_fuse) {
+		DRM_ERROR("!kms = %d\n", !kms);
+		return;
+	}
+
+	ltm_sw_fuse = sde_hw_get_ltm_sw_fuse_value(kms->hw_sw_fuse);
+	DRM_DEBUG_DRIVER("ltm_sw_fuse value: 0x%x\n", ltm_sw_fuse);
+	if (ltm_sw_fuse != SW_FUSE_ENABLE)
+		pr_info("ltm_sw_fuse is not enabled: 0x%x\n", ltm_sw_fuse);
+#else
 	u32 version;
 
 	kms = get_kms(crtc);
+#endif
 	catalog = kms->catalog;
 
 	version = catalog->dspp[0].sblk->gamut.version >> 16;
@@ -2561,9 +2829,24 @@ static void dspp_gc_install_property(struct drm_crtc *crtc)
 	char feature_name[256];
 	struct sde_kms *kms = NULL;
 	struct sde_mdss_cfg *catalog = NULL;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	u32 version = 0, ltm_sw_fuse = 0;
+
+	kms = get_kms(crtc);
+	if (!kms || !kms->hw_sw_fuse) {
+		DRM_ERROR("!kms = %d\n", !kms);
+		return;
+	}
+
+	ltm_sw_fuse = sde_hw_get_ltm_sw_fuse_value(kms->hw_sw_fuse);
+	DRM_DEBUG_DRIVER("ltm_sw_fuse value: 0x%x\n", ltm_sw_fuse);
+	if (ltm_sw_fuse != SW_FUSE_ENABLE)
+		pr_info("ltm_sw_fuse is not enabled: 0x%x\n", ltm_sw_fuse);
+#else
 	u32 version;
 
 	kms = get_kms(crtc);
+#endif
 	catalog = kms->catalog;
 
 	version = catalog->dspp[0].sblk->gc.version >> 16;
@@ -2585,9 +2868,24 @@ static void dspp_igc_install_property(struct drm_crtc *crtc)
 	char feature_name[256];
 	struct sde_kms *kms = NULL;
 	struct sde_mdss_cfg *catalog = NULL;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	u32 version = 0, ltm_sw_fuse = 0;
+
+	kms = get_kms(crtc);
+	if (!kms || !kms->hw_sw_fuse) {
+		DRM_ERROR("!kms = %d\n", !kms);
+		return;
+	}
+
+	ltm_sw_fuse = sde_hw_get_ltm_sw_fuse_value(kms->hw_sw_fuse);
+	DRM_DEBUG_DRIVER("ltm_sw_fuse value: 0x%x\n", ltm_sw_fuse);
+	if (ltm_sw_fuse != SW_FUSE_ENABLE)
+		pr_info("ltm_sw_fuse is not enabled: 0x%x\n", ltm_sw_fuse);
+#else
 	u32 version;
 
 	kms = get_kms(crtc);
+#endif
 	catalog = kms->catalog;
 
 	version = catalog->dspp[0].sblk->igc.version >> 16;
@@ -2608,9 +2906,24 @@ static void dspp_hist_install_property(struct drm_crtc *crtc)
 {
 	struct sde_kms *kms = NULL;
 	struct sde_mdss_cfg *catalog = NULL;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	u32 version = 0, ltm_sw_fuse = 0;
+
+	kms = get_kms(crtc);
+	if (!kms || !kms->hw_sw_fuse) {
+		DRM_ERROR("!kms = %d\n", !kms);
+		return;
+	}
+
+	ltm_sw_fuse = sde_hw_get_ltm_sw_fuse_value(kms->hw_sw_fuse);
+	DRM_DEBUG_DRIVER("ltm_sw_fuse value: 0x%x\n", ltm_sw_fuse);
+	if (ltm_sw_fuse != SW_FUSE_ENABLE)
+		pr_info("ltm_sw_fuse is not enabled: 0x%x\n", ltm_sw_fuse);
+#else
 	u32 version;
 
 	kms = get_kms(crtc);
+#endif
 	catalog = kms->catalog;
 
 	version = catalog->dspp[0].sblk->hist.version >> 16;
@@ -2633,9 +2946,24 @@ static void dspp_dither_install_property(struct drm_crtc *crtc)
 	char feature_name[256];
 	struct sde_kms *kms = NULL;
 	struct sde_mdss_cfg *catalog = NULL;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	u32 version = 0, ltm_sw_fuse = 0;
+
+	kms = get_kms(crtc);
+	if (!kms || !kms->hw_sw_fuse) {
+		DRM_ERROR("!kms = %d\n", !kms);
+		return;
+	}
+
+	ltm_sw_fuse = sde_hw_get_ltm_sw_fuse_value(kms->hw_sw_fuse);
+	DRM_DEBUG_DRIVER("ltm_sw_fuse value: 0x%x\n", ltm_sw_fuse);
+	if (ltm_sw_fuse != SW_FUSE_ENABLE)
+		pr_info("ltm_sw_fuse is not enabled: 0x%x\n", ltm_sw_fuse);
+#else
 	u32 version;
 
 	kms = get_kms(crtc);
+#endif
 	catalog = kms->catalog;
 
 	version = catalog->dspp[0].sblk->dither.version >> 16;
