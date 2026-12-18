@@ -242,6 +242,8 @@ struct fts_ts_data {
 	int palm_sensor_switch;
 	bool power_status;
 	bool is_expert_mode;
+	u8 gesture_cmd;
+	bool gesture_cmd_delay;
 #endif
 };
 
