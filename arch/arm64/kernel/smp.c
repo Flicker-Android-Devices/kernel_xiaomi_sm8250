@@ -846,8 +846,13 @@ DEFINE_PER_CPU(struct pt_regs, regs_before_stop);
  */
 static void ipi_cpu_stop(unsigned int cpu, struct pt_regs *regs)
 {
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	if ((system_state == SYSTEM_BOOTING ||
+	     system_state == SYSTEM_RUNNING) && (!in_long_press)) {
+#else
 	if (system_state == SYSTEM_BOOTING ||
 	    system_state == SYSTEM_RUNNING) {
+#endif
 		per_cpu(regs_before_stop, cpu) = *regs;
 		raw_spin_lock(&stop_lock);
 		pr_crit("CPU%u: stopping\n", cpu);

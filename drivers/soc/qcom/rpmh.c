@@ -334,11 +334,23 @@ int rpmh_write(const struct device *dev, enum rpmh_state state,
 	if (ret)
 		return ret;
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	if (!oops_in_progress) {
+		ret = wait_for_completion_timeout(&compl, RPMH_TIMEOUT_MS);
+		if (!ret) {
+			rpmh_rsc_debug(ctrlr_to_drv(ctrlr), &compl);
+			return -ETIMEDOUT;
+		}
+	} else {
+		mdelay(100);
+	}
+#else
 	ret = wait_for_completion_timeout(&compl, RPMH_TIMEOUT_MS);
 	if (!ret) {
 		rpmh_rsc_debug(ctrlr_to_drv(ctrlr), &compl);
 		return -ETIMEDOUT;
 	}
+#endif
 
 	return 0;
 }
@@ -470,6 +482,22 @@ int rpmh_write_batch(const struct device *dev, enum rpmh_state state,
 
 	time_left = RPMH_TIMEOUT_MS;
 	while (i--) {
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+		if (!oops_in_progress) {
+			time_left = wait_for_completion_timeout(&compls[i], time_left);
+			if (!time_left) {
+				/*
+				 * Better hope they never finish because they'll signal
+				 * the completion that we're going to free once
+				 * we've returned from this function.
+				 */
+				rpmh_rsc_debug(ctrlr_to_drv(ctrlr), &compls[i]);
+				BUG_ON(1);
+			}
+		} else {
+			mdelay(100);
+		}
+#else
 		time_left = wait_for_completion_timeout(&compls[i], time_left);
 		if (!time_left) {
 			/*
@@ -480,6 +508,7 @@ int rpmh_write_batch(const struct device *dev, enum rpmh_state state,
 			rpmh_rsc_debug(ctrlr_to_drv(ctrlr), &compls[i]);
 			BUG_ON(1);
 		}
+#endif
 	}
 
 	kfree(ptr);

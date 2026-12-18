@@ -30,6 +30,41 @@
 #include <linux/mount.h>
 #include <linux/slab.h>
 #include <linux/major.h>
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+#include <linux/errno.h>
+#include <linux/kernel.h>
+#include <linux/cdev.h>
+#include <linux/device.h>
+#include <linux/uaccess.h>
+#include <linux/semaphore.h>
+#include <linux/spinlock.h>
+#include <linux/scatterlist.h>
+#include <scsi/scsi.h>
+#include <scsi/scsi_host.h>
+#include <scsi/scsi_device.h>
+#include <scsi/scsi_transport.h>
+#include <scsi/scsi_cmnd.h>
+#include <scsi/scsi_dbg.h>
+#include <scsi/scsi_eh.h>
+#include "../../scsi/sd.h"
+#include "../../scsi/scsi_priv.h"
+#include "../../scsi/ufs/ufshcd.h"
+
+/* cmd */
+#define DISK_OPEN	1000
+#define DISK_READ	1001
+#define DISK_WRITE	1002
+#define DISK_DONE	1003
+#define DISK_SYNC	1004
+
+/* error no */
+#define ERR_NO_DEVICE	-1
+#define ERR_BUSY	-2
+#define ERR_PARAM	-3
+
+struct Scsi_Host *g_shost;
+static struct request *rq;
+#endif
 
 /* Info for the block device */
 struct block2mtd_dev {
@@ -39,6 +74,10 @@ struct block2mtd_dev {
 	struct mutex write_mutex;
 };
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+static struct page *mtd_pages[512];
+static struct scatterlist sgl[512];
+#endif
 
 /* Static info about the MTD, used in cleanup_module */
 static LIST_HEAD(blkmtd_device_list);
@@ -70,7 +109,12 @@ static int _block2mtd_erase(struct block2mtd_dev *dev, loff_t to, size_t len)
 				lock_page(page);
 				memset(page_address(page), 0xff, PAGE_SIZE);
 				set_page_dirty(page);
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+				/* write_one_page will unlock page on return */
+				write_one_page(page);
+#else
 				unlock_page(page);
+#endif
 				balance_dirty_pages_ratelimited(mapping);
 				break;
 			}
@@ -156,7 +200,12 @@ static int _block2mtd_write(struct block2mtd_dev *dev, const u_char *buf,
 			lock_page(page);
 			memcpy(page_address(page) + offset, buf, cpylen);
 			set_page_dirty(page);
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+			/* write_one_page will unlock page on return */
+			write_one_page(page);
+#else
 			unlock_page(page);
+#endif
 			balance_dirty_pages_ratelimited(mapping);
 		}
 		put_page(page);
@@ -170,6 +219,243 @@ static int _block2mtd_write(struct block2mtd_dev *dev, const u_char *buf,
 	}
 	return 0;
 }
+
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+static void diskio_done(struct scsi_cmnd *scmd)
+{
+	int i = 0;
+	struct scsi_sense_hdr sshr;
+
+	for (i = 0; i < scmd->sdb.table.nents; i++)
+		put_page(mtd_pages[i]);
+	scsi_normalize_sense(scmd->sense_buffer, sizeof(struct scsi_sense_hdr), &sshr);
+	scsi_put_command(scmd);
+	pr_info("block2mtd panic write: diskio done\n");
+}
+
+static struct scsi_device *get_scsi_device(struct block_device *bdev)
+{
+	struct scsi_disk *sdisk;
+
+	if (!bdev || !bdev->bd_disk) {
+		pr_err("block2mtd panic write: bdev invalid\n");
+		return NULL;
+	}
+
+	sdisk = scsi_disk(bdev->bd_disk);
+	if (!sdisk) {
+		pr_err("block2mtd panic write: sdisk get failed\n");
+		return NULL;
+	}
+	if (!sdisk->device) {
+		pr_err("block2mtd panic write: sdev get failed\n");
+		return NULL;
+	}
+
+	return sdisk->device;
+}
+
+static int do_sync(int cmd, struct block_device *bdev, u32 len)
+{
+	int ret = 0;
+	int cdb_len = 0;
+	char cdb[10];
+	struct scsi_cmnd *scmd;
+	struct scsi_device *sdev;
+
+	sdev = get_scsi_device(bdev);
+	if (!sdev)
+		return ERR_NO_DEVICE;
+
+	memset(cdb, 0, sizeof(cdb));
+	cdb[0] = 0x35;
+	cdb_len = 10;
+	if (unlikely(!rq)) {
+		pr_err("do_sync rq is NULL !\n");
+		return ERR_BUSY;
+	}
+	scmd = (struct scsi_cmnd *)(rq + 1);
+	scsi_init_command(sdev, scmd);
+	scmd->request = rq;
+	scmd->cmnd = cdb;
+	scmd->cmd_len = cdb_len;
+	scmd->scsi_done = diskio_done;
+
+	if (sdev->sdev_state != SDEV_RUNNING) {
+		pr_err("do_sync this scsi device %p not running !", sdev);
+		return ERR_BUSY;
+	}
+
+	ret = scmd->device->host->hostt->queuecommand(scmd->device->host, scmd);
+	mdelay(10);
+
+	return ret;
+}
+
+static int do_io(int cmd, struct block_device *bdev, const u_char *buf,
+		 u32 len, u64 offset, u64 seq_num)
+{
+	int ret = 0;
+	int nr = 0;
+	int cdb_len = 0;
+	char cdb[16];
+	struct scsi_cmnd *scmd;
+	struct scsi_device *sdev;
+	int sector_size = 0;
+
+	u32 offset_h = (u32)((offset & 0xffffffff00000000ULL) >> 32);
+	u32 offset_l = (u32)(offset & 0x00000000ffffffffULL);
+	int nr_pages;
+
+	if (!buf || !len)
+		return ERR_PARAM;
+
+	nr_pages = ((u64)buf + len + PAGE_SIZE - 1) / PAGE_SIZE - (u64)buf / PAGE_SIZE;
+	if (nr_pages <= 0 || nr_pages > ARRAY_SIZE(mtd_pages)) {
+		pr_err("do_io invalid nr_pages %d\n", nr_pages);
+		return ERR_PARAM;
+	}
+
+	sdev = get_scsi_device(bdev);
+	if (!sdev)
+		return ERR_NO_DEVICE;
+
+	sector_size = sdev->sector_size;
+	if (!sector_size)
+		return ERR_PARAM;
+
+	if (offset < 0xffffffff || len < 0xffff) {
+		if (cmd == DISK_READ) {
+			cdb[0] = 0x28;
+		} else if (cmd == DISK_WRITE) {
+			cdb[0] = 0x2A;
+		} else {
+			pr_err("unknown cmd error\n");
+			return ERR_PARAM;
+		}
+		cdb[1] = 0x0;
+		cdb[2] = (u8)((offset & 0xff000000) >> 24);
+		cdb[3] = (u8)((offset & 0x00ff0000) >> 16);
+		cdb[4] = (u8)((offset & 0x0000ff00) >> 8);
+		cdb[5] = (u8)(offset & 0x000000ff);
+		cdb[6] = 0;
+		cdb[7] = (u8)((((len + sector_size - 1) / sector_size) & 0x0000ff00) >> 8);
+		cdb[8] = (u8)(((len + sector_size - 1) / sector_size) & 0x000000ff);
+		cdb[9] = 0;
+		cdb_len = 10;
+	} else {
+		if (cmd == DISK_READ) {
+			cdb[0] = 0x88;
+		} else if (cmd == DISK_WRITE) {
+			cdb[0] = 0x8A;
+		} else {
+			pr_err("unknown cmd error\n");
+			return ERR_PARAM;
+		}
+		cdb[1] = 0x0;
+		cdb[2] = (u8)((offset_h & 0xff000000) >> 24);
+		cdb[3] = (u8)((offset_h & 0x00ff0000) >> 16);
+		cdb[4] = (u8)((offset_h & 0x0000ff00) >> 8);
+		cdb[5] = (u8)(offset_h & 0x000000ff);
+		cdb[6] = (u8)((offset_l & 0xff000000) >> 24);
+		cdb[7] = (u8)((offset_l & 0x00ff0000) >> 16);
+		cdb[8] = (u8)((offset_l & 0x0000ff00) >> 8);
+		cdb[9] = (u8)(offset_l & 0x000000ff);
+		cdb[10] = (u8)((((len + sector_size - 1) / sector_size) & 0xff000000) >> 24);
+		cdb[11] = (u8)((((len + sector_size - 1) / sector_size) & 0x00ff0000) >> 16);
+		cdb[12] = (u8)((((len + sector_size - 1) / sector_size) & 0x0000ff00) >> 8);
+		cdb[13] = (u8)(((len + sector_size - 1) / sector_size) & 0x000000ff);
+		cdb[14] = 0;
+		cdb[15] = 0;
+		cdb_len = 16;
+	}
+
+	for (nr = 0; nr < nr_pages; nr++)
+		mtd_pages[nr] = virt_to_page(buf + nr * PAGE_SIZE);
+
+	if (unlikely(!rq)) {
+		pr_err("do io rq is NULL !\n");
+		return ERR_BUSY;
+	}
+	scmd = (struct scsi_cmnd *)(rq + 1);
+	scsi_init_command(sdev, scmd);
+	scmd->request = rq;
+	scmd->cmnd = cdb;
+	scmd->cmd_len = cdb_len;
+	scmd->sdb.length = len;
+	scmd->sdb.resid = 0;
+	scmd->sdb.table.nents = nr_pages;
+	scmd->sdb.table.orig_nents = nr_pages;
+
+	scmd->sdb.table.sgl = sgl;
+	for (nr = 0; nr < nr_pages - 1; nr++) {
+		scmd->sdb.table.sgl[nr].length = PAGE_SIZE;
+		scmd->sdb.table.sgl[nr].page_link = (unsigned long)mtd_pages[nr];
+		scmd->sdb.table.sgl[nr].offset = 0;
+		scmd->sdb.table.sgl[nr].dma_address = page_to_phys(mtd_pages[nr]);
+		scmd->sdb.table.sgl[nr].dma_length = PAGE_SIZE;
+	}
+	scmd->sdb.table.sgl[nr].length = ((len % PAGE_SIZE) ? (len % PAGE_SIZE) : PAGE_SIZE);
+	scmd->sdb.table.sgl[nr].page_link = (unsigned long)mtd_pages[nr];
+	scmd->sdb.table.sgl[nr].offset = 0;
+	scmd->sdb.table.sgl[nr].dma_address = (dma_addr_t)page_to_phys(mtd_pages[nr]);
+	scmd->sdb.table.sgl[nr].dma_length = ((len % PAGE_SIZE) ? (len % PAGE_SIZE) : PAGE_SIZE);
+	sg_mark_end(&(scmd->sdb.table.sgl[nr]));
+	if (cmd == DISK_READ) {
+		scmd->sc_data_direction = DMA_FROM_DEVICE;
+	} else if (cmd == DISK_WRITE) {
+		scmd->sc_data_direction = DMA_TO_DEVICE;
+	} else {
+		pr_err("unknown cmd error\n");
+		return ERR_PARAM;
+	}
+	scmd->transfersize = sector_size;
+	scmd->scsi_done = diskio_done;
+
+	if (sdev->sdev_state != SDEV_RUNNING) {
+		pr_err("this scsi device %p not running !", sdev);
+		return ERR_BUSY;
+	}
+
+	ret = scmd->device->host->hostt->queuecommand(scmd->device->host, scmd);
+	pr_info("queuecommand return %x\n", ret);
+
+	return ret;
+}
+
+/* write data to the underlying device */
+static int _block2mtd_panic_write(struct block2mtd_dev *dev, const u_char *buf,
+		loff_t to, size_t len, size_t *retlen)
+{
+	int index = to >> PAGE_SHIFT;
+	int offset = (to & ~PAGE_MASK) ? 1 : 0;
+	int ret = 0;
+	sector_t lba = 0;
+	struct block_device *bdev = dev->blkdev;
+	struct scsi_device *sdev;
+
+	sdev = get_scsi_device(bdev);
+	if (!sdev || !dev->blkdev->bd_part)
+		return ERR_NO_DEVICE;
+	lba = sectors_to_logical(sdev, dev->blkdev->bd_part->start_sect);
+
+	pr_info("block2mtd_panic_write start sect:%llu,lba is: 0x%llx\n",
+		(unsigned long long)dev->blkdev->bd_part->start_sect,
+		(unsigned long long)lba);
+
+	offset += (lba + index);
+	ret = do_io(DISK_WRITE, dev->blkdev, buf, len, offset, 1);
+	if (ret != 0)
+		pr_err("block2mtd_panic_write error ret: 0x%x\n", ret);
+	else
+		*retlen = len;
+	ret = do_sync(DISK_WRITE, dev->blkdev, len);
+	if (ret != 0)
+		pr_err("block2mtd_panic disk sync error ret: 0x%x\n", ret);
+
+	return ret;
+}
+#endif
 
 
 static int block2mtd_write(struct mtd_info *mtd, loff_t to, size_t len,
@@ -186,6 +472,19 @@ static int block2mtd_write(struct mtd_info *mtd, loff_t to, size_t len,
 	return err;
 }
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+static int block2mtd_panic_write(struct mtd_info *mtd, loff_t to, size_t len,
+		size_t *retlen, const u_char *buf)
+{
+	struct block2mtd_dev *dev = mtd->priv;
+	int err;
+
+	err = _block2mtd_panic_write(dev, buf, to, len, retlen);
+	if (err > 0)
+		err = 0;
+	return err;
+}
+#endif
 
 /* sync the device - wait until the write queue is empty */
 static void block2mtd_sync(struct mtd_info *mtd)
@@ -220,9 +519,16 @@ static struct block2mtd_dev *add_device(char *devname, int erase_size,
 	int i;
 #endif
 	const fmode_t mode = FMODE_READ | FMODE_WRITE | FMODE_EXCL;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	struct block_device *bdev = ERR_PTR(-ENODEV);
+	struct block2mtd_dev *dev;
+	char *name;
+	struct scsi_device *sdev;
+#else
 	struct block_device *bdev;
 	struct block2mtd_dev *dev;
 	char *name;
+#endif
 
 	if (!devname)
 		return NULL;
@@ -274,6 +580,19 @@ static struct block2mtd_dev *add_device(char *devname, int erase_size,
 		goto err_free_block2mtd;
 	}
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	sdev = get_scsi_device(bdev);
+	if (!sdev || !sdev->host)
+		goto err_free_block2mtd;
+	g_shost = sdev->host;
+	rq = kzalloc(sizeof(struct request) + sizeof(struct scsi_cmnd) +
+		     g_shost->hostt->cmd_size, GFP_KERNEL);
+	if (!rq) {
+		pr_err("mtd rq allocate failed\n");
+		goto err_free_block2mtd;
+	}
+#endif
+
 	mutex_init(&dev->write_mutex);
 
 	/* Setup the MTD structure */
@@ -292,6 +611,9 @@ static struct block2mtd_dev *add_device(char *devname, int erase_size,
 	dev->mtd.flags = MTD_CAP_RAM;
 	dev->mtd._erase = block2mtd_erase;
 	dev->mtd._write = block2mtd_write;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	dev->mtd._panic_write = block2mtd_panic_write;
+#endif
 	dev->mtd._sync = block2mtd_sync;
 	dev->mtd._read = block2mtd_read;
 	dev->mtd.priv = dev;
@@ -311,6 +633,10 @@ static struct block2mtd_dev *add_device(char *devname, int erase_size,
 
 err_destroy_mutex:
 	mutex_destroy(&dev->write_mutex);
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	kfree(rq);
+	rq = NULL;
+#endif
 err_free_block2mtd:
 	block2mtd_free_device(dev);
 	return NULL;
@@ -381,7 +707,11 @@ static int block2mtd_setup2(const char *val)
 	char *str = buf;
 	char *token[2];
 	char *name;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	size_t erase_size = 1024 * 1024;
+#else
 	size_t erase_size = PAGE_SIZE;
+#endif
 	unsigned long timeout = MTD_DEFAULT_TIMEOUT;
 	int i, ret;
 

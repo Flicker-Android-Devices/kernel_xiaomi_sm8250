@@ -1135,9 +1135,17 @@ static int clk_core_prepare_lock(struct clk_core *core)
 {
 	int ret;
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	if (!oops_in_progress)
+		clk_prepare_lock();
+	ret = clk_core_prepare(core);
+	if (!oops_in_progress)
+		clk_prepare_unlock();
+#else
 	clk_prepare_lock();
 	ret = clk_core_prepare(core);
 	clk_prepare_unlock();
+#endif
 
 	return ret;
 }

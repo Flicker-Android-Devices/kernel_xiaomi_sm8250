@@ -20,11 +20,21 @@
 #include <linux/power_supply.h>
 #include <linux/regmap.h>
 #include <linux/slab.h>
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+#include <linux/kthread.h>
+#include <uapi/linux/sched/types.h>
+#endif
 #include <linux/spmi.h>
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+#include <linux/sched/debug.h>
+#endif
 #include <linux/input/qpnp-power-on.h>
 #include <linux/regulator/driver.h>
 #include <linux/regulator/machine.h>
 #include <linux/regulator/of_regulator.h>
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+#include <soc/qcom/socinfo.h>
+#endif
 
 #define PMIC_VER_8941				0x01
 #define PMIC_VERSION_REG			0x0105
@@ -115,6 +125,9 @@
 #define QPNP_PON_CBLPWR_N_SET			BIT(2)
 #define QPNP_PON_RESIN_BARK_N_SET		BIT(4)
 #define QPNP_PON_KPDPWR_RESIN_BARK_N_SET	BIT(5)
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+#define QPNP_PON_KPDPWR_RESIN_N_SET		(QPNP_PON_KPDPWR_N_SET | QPNP_PON_RESIN_N_SET)
+#endif
 
 #define QPNP_PON_WD_EN				BIT(7)
 #define QPNP_PON_RESET_EN			BIT(7)
@@ -156,6 +169,10 @@
 #endif
 
 #define QPNP_POFF_REASON_UVLO			13
+
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+#define QPNP_PON_KPDPWR_RESIN_RESET_TIME	400
+#endif
 
 enum qpnp_pon_version {
 	QPNP_PON_GEN1_V1,
@@ -204,7 +221,14 @@ struct qpnp_pon {
 	struct pon_regulator	*pon_reg_cfg;
 	struct list_head	list;
 	struct delayed_work	bark_work;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	struct delayed_work	collect_d_work;
+	bool			collect_d_in_progress;
+#endif
 	struct dentry		*debugfs;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	struct task_struct	*longpress_task;
+#endif
 	u16			base;
 	u8			subtype;
 	u8			pon_ver;
@@ -232,6 +256,9 @@ struct qpnp_pon {
 	bool			resin_pon_reset;
 	ktime_t			kpdpwr_last_release_time;
 	bool			log_kpd_event;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	ktime_t			time_kpdpwr_bark;
+#endif
 };
 
 static int pon_ship_mode_en;
@@ -243,6 +270,10 @@ static struct qpnp_pon *sys_reset_dev;
 static struct qpnp_pon *modem_reset_dev;
 static DEFINE_SPINLOCK(spon_list_slock);
 static LIST_HEAD(spon_dev_list);
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+static u32 comb_reset_time;
+static bool comb_reset_enable;
+#endif
 
 static u32 s1_delay[PON_S1_COUNT_MAX + 1] = {
 	0, 32, 56, 80, 138, 184, 272, 408, 608, 904, 1352, 2048, 3072, 4480,
@@ -1108,6 +1139,24 @@ static int qpnp_pon_input_dispatch(struct qpnp_pon *pon, u32 pon_type)
 	}
 
 #ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	if (comb_reset_enable) {
+		u32 delay_ms = comb_reset_time > QPNP_PON_KPDPWR_RESIN_RESET_TIME ?
+			comb_reset_time - QPNP_PON_KPDPWR_RESIN_RESET_TIME : 0;
+
+		if (((pon_rt_sts & QPNP_PON_KPDPWR_RESIN_N_SET) == QPNP_PON_KPDPWR_RESIN_N_SET) &&
+		    !pon->collect_d_in_progress &&
+		    (cfg->key_code == KEY_POWER || cfg->key_code == KEY_VOLUMEDOWN)) {
+			pon->collect_d_in_progress = true;
+			schedule_delayed_work(&pon->collect_d_work,
+					      msecs_to_jiffies(delay_ms));
+		} else if (pon->collect_d_in_progress &&
+			   ((pon_rt_sts & QPNP_PON_KPDPWR_RESIN_N_SET) != QPNP_PON_KPDPWR_RESIN_N_SET) &&
+			   (cfg->key_code == KEY_POWER || cfg->key_code == KEY_VOLUMEDOWN)) {
+			cancel_delayed_work(&pon->collect_d_work);
+			pon->collect_d_in_progress = false;
+		}
+	}
+
 	pr_err("PMIC input: code=%d, status=0x%02X\n", cfg->key_code,
 		pon_rt_sts);
 #else
@@ -1142,6 +1191,93 @@ static int qpnp_pon_input_dispatch(struct qpnp_pon *pon, u32 pon_type)
 	return 0;
 }
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+static int longpress_kthread(void *_pon)
+{
+#ifdef CONFIG_MTD_BLOCK2MTD
+	if (get_hw_version_platform() != HARDWARE_PLATFORM_PSYCHE &&
+	    get_hw_version_platform() != HARDWARE_PLATFORM_DAGU) {
+		struct qpnp_pon *pon = _pon;
+		ktime_t time_to_S2, time_S2;
+		struct sched_param param = { .sched_priority = MAX_RT_PRIO - 1 };
+
+		sched_setscheduler(current, SCHED_FIFO, &param);
+		dev_err(pon->dev, "Long press :Start to run longpress_kthread ");
+
+		ufs_enter_h8_disable(g_shost);
+
+		long_press();
+
+		time_S2 = pon->pon_cfg ? pon->pon_cfg->s2_timer : 0;
+		time_to_S2 = time_S2 - ktime_ms_delta(ktime_get(),
+						      pon->time_kpdpwr_bark);
+
+		/*
+		 * Trigger restart slightly before the hardware S2 timer expires
+		 * (500ms safety window) to prevent PMIC hardware S2 cold reset
+		 * from preempting the warm reset sequence.
+		 */
+		time_to_S2 = max_t(ktime_t, 0, time_to_S2 - 500);
+		if (time_to_S2 > 0)
+			mdelay(time_to_S2);
+
+		machine_restart(NULL);
+	}
+#endif
+
+	return 0;
+}
+
+static void collect_d_work_func(struct work_struct *work)
+{
+	int rc;
+	int tmp_console = console_loglevel;
+	uint pon_rt_sts = 0;
+	struct qpnp_pon *pon =
+		container_of(work, struct qpnp_pon, collect_d_work.work);
+	bool volp_scan = 0;
+	struct qpnp_pon_config *cfg = NULL;
+
+	volp_scan = !pmic_gpio_get_external("c440000.qcom,spmi:qcom,pm8150@0:pinctrl@c000", 2);
+
+	/* Scan volp to decide whether to enable k_r S2 reset */
+	cfg = qpnp_get_cfg(pon, PON_KPDPWR_RESIN);
+	if (cfg != NULL) {
+		if (volp_scan == 1) {
+			/* enable */
+			qpnp_pon_masked_write(pon, cfg->s2_cntl2_addr,
+					      QPNP_PON_S2_CNTL_EN,
+					      QPNP_PON_S2_CNTL_EN);
+			printk(KERN_ERR "3-combo-keys detected, enable s2 reset\n");
+		} else {
+			/* disable */
+			qpnp_pon_masked_write(pon, cfg->s2_cntl2_addr,
+					      QPNP_PON_S2_CNTL_EN, 0);
+			printk(KERN_ERR "volp key not detected, disable s2 reset\n");
+			goto err_return;
+		}
+	}
+
+	/* check the RT status to get the current status of the line */
+	rc = regmap_read(pon->regmap, QPNP_PON_RT_STS(pon), &pon_rt_sts);
+	if (rc) {
+		dev_err(pon->dev, "Unable to read PON RT status\n");
+		goto err_return;
+	}
+
+	if ((pon_rt_sts & QPNP_PON_KPDPWR_RESIN_N_SET) == QPNP_PON_KPDPWR_RESIN_N_SET) {
+		console_verbose();
+		pr_info("------ collect D&R-state processes info before long comb key ------\n");
+		show_state_filter_single(TASK_UNINTERRUPTIBLE);
+		show_state_filter_single(TASK_RUNNING);
+		pr_info("------ end collecting D&R-state processes info ------\n");
+		console_loglevel = tmp_console;
+	}
+err_return:
+	pon->collect_d_in_progress = false;
+}
+#endif
+
 static irqreturn_t qpnp_kpdpwr_irq(int irq, void *_pon)
 {
 	int rc;
@@ -1156,6 +1292,16 @@ static irqreturn_t qpnp_kpdpwr_irq(int irq, void *_pon)
 
 static irqreturn_t qpnp_kpdpwr_bark_irq(int irq, void *_pon)
 {
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	struct qpnp_pon *pon = _pon;
+
+	dev_err(pon->dev, "Enter in kpdpwr irq !");
+
+	in_long_press = 1;
+	pon->time_kpdpwr_bark = ktime_get();
+	if (!IS_ERR_OR_NULL(pon->longpress_task))
+		wake_up_process(pon->longpress_task);
+#endif
 	return IRQ_HANDLED;
 }
 
@@ -1551,6 +1697,14 @@ static int qpnp_pon_config_kpdpwr_init(struct qpnp_pon *pon,
 				cfg->bark_irq);
 			return cfg->bark_irq;
 		}
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+		pon->longpress_task = kthread_create(longpress_kthread, pon, "longpress");
+		if (IS_ERR(pon->longpress_task)) {
+			dev_err(pon->dev, "Unable to create longpress kthread, rc=%ld\n",
+				PTR_ERR(pon->longpress_task));
+			pon->longpress_task = NULL;
+		}
+#endif
 	}
 
 	if (pon->pon_ver == QPNP_PON_GEN1_V1) {
@@ -1810,6 +1964,13 @@ static int qpnp_pon_config_init(struct qpnp_pon *pon,
 		rc = qpnp_pon_config_parse_reset_info(pon, cfg, cfg_node);
 		if (rc)
 			return rc;
+
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+		if (cfg->pon_type == PON_KPDPWR_RESIN) {
+			comb_reset_time = cfg->s1_timer + cfg->s2_timer;
+			comb_reset_enable = true;
+		}
+#endif
 
 		/*
 		 * Get the standard key parameters. This might not be
@@ -2564,6 +2725,11 @@ static int qpnp_pon_probe(struct platform_device *pdev)
 
 	INIT_DELAYED_WORK(&pon->bark_work, bark_work_func);
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	pon->collect_d_in_progress = false;
+	INIT_DELAYED_WORK(&pon->collect_d_work, collect_d_work_func);
+#endif
+
 	rc = qpnp_pon_parse_dt_power_off_config(pon);
 	if (rc)
 		return rc;
@@ -2657,6 +2823,9 @@ static int qpnp_pon_remove(struct platform_device *pdev)
 	device_remove_file(&pdev->dev, &dev_attr_debounce_us);
 
 	cancel_delayed_work_sync(&pon->bark_work);
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	cancel_delayed_work_sync(&pon->collect_d_work);
+#endif
 
 	qpnp_pon_debugfs_remove(pon);
 	if (pon->is_spon) {

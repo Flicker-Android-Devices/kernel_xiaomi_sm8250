@@ -90,6 +90,41 @@ enum dev_cmd_type {
 	DEV_CMD_TYPE_QUERY		= 0x1,
 };
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+#define ufs_spin_lock_irqsave(lock, flags)		\
+do {							\
+	if (!oops_in_progress)				\
+		spin_lock_irqsave(lock, flags);		\
+} while (0)
+
+#define ufs_spin_unlock_irqrestore(lock, flags)		\
+do {							\
+	if (!oops_in_progress)				\
+		spin_unlock_irqrestore(lock, flags);	\
+} while (0)
+
+#define ufs_spin_lock(lock)				\
+do {							\
+	if (!oops_in_progress)				\
+		spin_lock(lock);			\
+} while (0)
+
+#define ufs_spin_unlock(lock)				\
+do {							\
+	if (!oops_in_progress)				\
+		spin_unlock(lock);			\
+} while (0)
+#else
+#define ufs_spin_lock_irqsave(lock, flags)		\
+	spin_lock_irqsave(lock, flags)
+#define ufs_spin_unlock_irqrestore(lock, flags)		\
+	spin_unlock_irqrestore(lock, flags)
+#define ufs_spin_lock(lock)				\
+	spin_lock(lock)
+#define ufs_spin_unlock(lock)				\
+	spin_unlock(lock)
+#endif
+
 /**
  * struct uic_command - UIC command structure
  * @command: UIC command
@@ -1368,6 +1403,7 @@ int ufshcd_get_hynix_hr(struct scsi_device *sdev, u8 *buf, u32 size);
 char *ufs_get_serial(void);
 int ufshcd_read_string_desc(struct ufs_hba *hba, int desc_index,
 			    u8 *buf, u32 size, bool ascii);
+void ufs_enter_h8_disable(struct Scsi_Host *shost);
 #endif
 
 static inline bool ufshcd_is_hs_mode(struct ufs_pa_layer_attr *pwr_info)
