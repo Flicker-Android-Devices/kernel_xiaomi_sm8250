@@ -260,7 +260,7 @@ static void msm_msi_irq_domain_free(struct irq_domain *domain,
 	struct irq_data *data = irq_domain_get_irq_data(domain, virq);
 	struct msm_msi_client *client;
 	struct msm_msi *msi;
-	int i;
+	int i, j;
 
 	if (!data)
 		return;
@@ -269,12 +269,21 @@ static void msm_msi_irq_domain_free(struct irq_domain *domain,
 	msi = client->msi;
 
 	mutex_lock(&msi->mutex);
-	for (i = 0; i < nr_irqs; i++)
-		if (msi->irqs[i].virq == virq)
+	for (i = 0; i < msi->nr_irqs; i++) {
+		if (msi->irqs[i].virq == virq) {
+			for (j = 0; j < nr_irqs && (i + j) < msi->nr_irqs;
+			     j++) {
+				bitmap_clear(msi->bitmap, i + j, 1);
+				msi->irqs[i + j].virq = 0;
+			}
 			break;
+		}
+	}
 
-	bitmap_clear(msi->bitmap, i, nr_irqs);
-	client->nr_irqs -= nr_irqs;
+	if (client->nr_irqs >= nr_irqs)
+		client->nr_irqs -= nr_irqs;
+	else
+		client->nr_irqs = 0;
 
 	if (!client->nr_irqs) {
 		dma_unmap_resource(client->dev, client->msi_addr, PAGE_SIZE,
