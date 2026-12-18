@@ -399,14 +399,22 @@ static int qcom_ipcc_probe(struct platform_device *pdev)
 		goto err_mbox;
 	}
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	ret = devm_request_irq(&pdev->dev, proto_data->irq, qcom_ipcc_irq_fn,
+				IRQF_NO_SUSPEND | IRQF_TRIGGER_HIGH,
+				name, proto_data);
+#else
 	ret = devm_request_irq(&pdev->dev, proto_data->irq, qcom_ipcc_irq_fn,
 				IRQF_TRIGGER_HIGH, name, proto_data);
+#endif
 	if (ret < 0) {
 		dev_err(&pdev->dev, "Failed to register the irq: %d\n", ret);
 		goto err_req_irq;
 	}
 
+#ifndef CONFIG_TARGET_PRODUCT_XIAOMI
 	enable_irq_wake(proto_data->irq);
+#endif
 	platform_set_drvdata(pdev, proto_data);
 	register_syscore_ops(&msm_ipcc_pm_ops);
 
