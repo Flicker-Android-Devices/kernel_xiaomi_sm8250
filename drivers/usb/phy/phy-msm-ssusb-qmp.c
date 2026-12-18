@@ -16,6 +16,9 @@
 #include <linux/clk.h>
 #include <linux/extcon.h>
 #include <linux/reset.h>
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+#include <linux/debugfs.h>
+#endif
 
 enum core_ldo_levels {
 	CORE_LEVEL_NONE = 0,
@@ -139,6 +142,20 @@ struct msm_ssphy_qmp {
 	int			reg_offset_cnt;
 	u32			*qmp_phy_init_seq;
 	int			init_seq_len;
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	bool			usb3_eye;
+
+	/* debugfs entries */
+	struct dentry		*root;
+	u8			TXA_DRV_LVL;
+	u8			TXB_DRV_LVL;
+	u8			TXA_PRE_EMPH;
+	u8			TXB_PRE_EMPH;
+	u8			TXA_POST1_LVL;
+	u8			TXB_POST1_LVL;
+	u8			TXMGN_V0;
+	u8			TXDEEMPH_M3P5DB;
+#endif
 };
 
 static const struct of_device_id msm_usb_id_table[] = {
@@ -449,6 +466,27 @@ static void usb_qmp_powerup_phy(struct msm_ssphy_qmp *phy)
 	mb();
 }
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+static void msm_usb_write_readback(void __iomem *base, u32 offset,
+					const u32 mask, u32 val)
+{
+	u32 write_val, tmp = readl_relaxed(base + offset);
+
+	tmp &= ~mask;		/* retain other bits */
+	write_val = tmp | val;
+
+	writel_relaxed(write_val, base + offset);
+
+	/* Read back to see if val was written */
+	tmp = readl_relaxed(base + offset);
+	tmp &= mask;		/* clear other bits */
+
+	if (tmp != val)
+		pr_err("%s: write: %x to QSCRATCH: %x FAILED\n",
+			__func__, val, offset);
+}
+#endif
+
 /* SSPHY Initialization */
 static int msm_ssphy_qmp_init(struct usb_phy *uphy)
 {
@@ -516,6 +554,46 @@ static int msm_ssphy_qmp_init(struct usb_phy *uphy)
 		ret = -EBUSY;
 		goto fail;
 	};
+
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	if (phy->usb3_eye &&
+	    phy->init_seq_len * sizeof(*phy->qmp_phy_init_seq) >=
+		    153 * sizeof(*reg)) {
+		static const char * const names[] = {
+			"TXA_DRV_LVL", "TXB_DRV_LVL", "TXA_PRE_EMPH",
+			"TXB_PRE_EMPH", "TXA_POST1_LVL", "TXB_POST1_LVL",
+			"TXMGN_V0", "TXDEEMPH_M3P5DB",
+		};
+		const u8 vals[] = {
+			phy->TXA_DRV_LVL, phy->TXB_DRV_LVL, phy->TXA_PRE_EMPH,
+			phy->TXB_PRE_EMPH, phy->TXA_POST1_LVL,
+			phy->TXB_POST1_LVL, phy->TXMGN_V0, phy->TXDEEMPH_M3P5DB,
+		};
+		int i;
+
+		for (i = 0; i < ARRAY_SIZE(vals); i++) {
+			if (!vals[i])
+				continue;
+			dev_err(uphy->dev, "%s:%02x.\n", names[i], vals[i]);
+			if ((reg + 144 + i)->offset != -1)
+				msm_usb_write_readback(phy->base,
+						       (reg + 144 + i)->offset,
+						       0xFF, vals[i]);
+		}
+
+		dev_err(uphy->dev,
+			"TXA_DRV_LVL:%02x, TXB_DRV_LVL:%02x, TXA_PRE_EMPH:%02x, TXB_PRE_EMPH:%02x, TXA_POST1_LVL:%02x, TXB_POST1_LVL:%02x, TXMGN_V0:%02x, TXDEEMPH_M3P5DB:%02x, G3S2_TXMGN_MAIN:%02x.\n",
+			readl_relaxed(phy->base + (reg + 144)->offset),
+			readl_relaxed(phy->base + (reg + 145)->offset),
+			readl_relaxed(phy->base + (reg + 146)->offset),
+			readl_relaxed(phy->base + (reg + 147)->offset),
+			readl_relaxed(phy->base + (reg + 148)->offset),
+			readl_relaxed(phy->base + (reg + 149)->offset),
+			readl_relaxed(phy->base + (reg + 150)->offset),
+			readl_relaxed(phy->base + (reg + 151)->offset),
+			readl_relaxed(phy->base + (reg + 152)->offset));
+	}
+#endif
 
 	return 0;
 fail:
@@ -1115,6 +1193,11 @@ static int msm_ssphy_qmp_probe(struct platform_device *pdev)
 	if (of_property_read_bool(dev->of_node, "qcom,vbus-valid-override"))
 		phy->phy.flags |= PHY_VBUS_VALID_OVERRIDE;
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	phy->usb3_eye = of_property_read_bool(dev->of_node, "usb3,eyegram-tuning");
+	dev_info(dev, "usb3 eye gram:%d\n", phy->usb3_eye);
+#endif
+
 	phy->phy.dev			= dev;
 	phy->phy.init			= msm_ssphy_qmp_init;
 	phy->phy.set_suspend		= msm_ssphy_qmp_set_suspend;
@@ -1132,6 +1215,27 @@ static int msm_ssphy_qmp_probe(struct platform_device *pdev)
 
 	ret = usb_add_phy_dev(&phy->phy);
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	if (!ret) {
+		phy->root = debugfs_create_dir(dev_name(phy->phy.dev), NULL);
+		debugfs_create_x8("txa_drv_lvl", 0644, phy->root,
+				  &phy->TXA_DRV_LVL);
+		debugfs_create_x8("txb_drv_lvl", 0644, phy->root,
+				  &phy->TXB_DRV_LVL);
+		debugfs_create_x8("txa_pre_emph", 0644, phy->root,
+				  &phy->TXA_PRE_EMPH);
+		debugfs_create_x8("txb_pre_emph", 0644, phy->root,
+				  &phy->TXB_PRE_EMPH);
+		debugfs_create_x8("txa_post1_lvl", 0644, phy->root,
+				  &phy->TXA_POST1_LVL);
+		debugfs_create_x8("txb_post1_lvl", 0644, phy->root,
+				  &phy->TXB_POST1_LVL);
+		debugfs_create_x8("txmgn_v0", 0644, phy->root, &phy->TXMGN_V0);
+		debugfs_create_x8("txdeemph_m3p5", 0644, phy->root,
+				  &phy->TXDEEMPH_M3P5DB);
+	}
+#endif
+
 err:
 	return ret;
 }
@@ -1143,6 +1247,9 @@ static int msm_ssphy_qmp_remove(struct platform_device *pdev)
 	if (!phy)
 		return 0;
 
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	debugfs_remove_recursive(phy->root);
+#endif
 	usb_remove_phy(&phy->phy);
 	msm_ssphy_qmp_enable_clks(phy, false);
 	msm_ssusb_qmp_ldo_enable(phy, 0);
