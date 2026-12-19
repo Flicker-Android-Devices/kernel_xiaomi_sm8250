@@ -254,6 +254,41 @@ clean:
 }
 EXPORT_SYMBOL(read_range_data_from_node);
 
+static const char *get_cycle_count_suffix(int cycle_count)
+{
+	if (cycle_count >= 1000)
+		return "-1000";
+	if (cycle_count >= 800)
+		return "-800";
+	if (cycle_count >= 600)
+		return "-600";
+	return "";
+}
+
+static int read_cycle_range_data(struct device_node *node, const char *base_prop,
+				 int cycle_count, struct range_data *ranges,
+				 int max_threshold, u32 max_value)
+{
+	const char *suffix = get_cycle_count_suffix(cycle_count);
+	char prop_name[48];
+	int rc;
+
+	if (suffix[0] != '\0') {
+		snprintf(prop_name, sizeof(prop_name), "%s%s", base_prop,
+			 suffix);
+		if (of_find_property(node, prop_name, NULL)) {
+			rc = read_range_data_from_node(node, prop_name, ranges,
+						       max_threshold,
+						       max_value);
+			if (rc >= 0)
+				return rc;
+		}
+	}
+
+	return read_range_data_from_node(node, base_prop, ranges, max_threshold,
+					 max_value);
+}
+
 static int get_step_chg_jeita_setting_from_profile(struct step_chg_info *chip)
 {
 	struct device_node *batt_node, *profile_node;
@@ -286,9 +321,9 @@ static int get_step_chg_jeita_setting_from_profile(struct step_chg_info *chip)
 				  POWER_SUPPLY_PROP_RESISTANCE_ID, &prop);
 	batt_id_ohms = prop.intval;
 
-	power_supply_get_property(chip->bms_psy, POWER_SUPPLY_PROP_CYCLE_COUNT,
-				  &prop);
-	cycle_count_num = prop.intval;
+	rc = power_supply_get_property(chip->bms_psy,
+				       POWER_SUPPLY_PROP_CYCLE_COUNT, &prop);
+	cycle_count_num = (rc >= 0 && prop.intval > 0) ? prop.intval : 0;
 
 	/* bms_psy has not yet read the batt_id */
 	if (batt_id_ohms < 0)
@@ -311,8 +346,8 @@ static int get_step_chg_jeita_setting_from_profile(struct step_chg_info *chip)
 		return rc;
 	}
 	pr_debug(
-		"battery: %s detected, getting sw-jeita/step charging settings\n",
-		batt_type_str);
+		"battery: %s detected (cycle_count=%d), getting sw-jeita/step charging settings\n",
+		batt_type_str, cycle_count_num);
 
 	rc = of_property_read_u32(profile_node, "qcom,max-voltage-uv",
 				  &max_fv_uv);
@@ -366,18 +401,11 @@ static int get_step_chg_jeita_setting_from_profile(struct step_chg_info *chip)
 	}
 
 	chip->step_chg_cfg_valid = true;
-	if (cycle_count_num < 100)
-		rc = read_range_data_from_node(
-			profile_node, "qcom,step-chg-ranges",
-			chip->step_chg_config->fcc_cfg,
-			chip->soc_based_step_chg ? 100 : max_fv_uv,
-			max_fcc_ma * 1000);
-	else
-		rc = read_range_data_from_node(
-			profile_node, "qcom,step-chg-high-cc-ranges",
-			chip->step_chg_config->fcc_cfg,
-			chip->soc_based_step_chg ? 100 : max_fv_uv,
-			max_fcc_ma * 1000);
+	rc = read_cycle_range_data(profile_node, "qcom,step-chg-ranges",
+				   cycle_count_num,
+				   chip->step_chg_config->fcc_cfg,
+				   chip->soc_based_step_chg ? 100 : max_fv_uv,
+				   max_fcc_ma * 1000);
 	if (rc < 0) {
 		pr_debug(
 			"Read qcom,step-chg-ranges failed from battery profile, rc=%d\n",
@@ -386,10 +414,10 @@ static int get_step_chg_jeita_setting_from_profile(struct step_chg_info *chip)
 	}
 
 	chip->sw_jeita_cfg_valid = true;
-	rc = read_range_data_from_node(profile_node, "qcom,jeita-fcc-ranges",
-				       chip->jeita_fcc_config->fcc_cfg,
-				       BATT_HOT_DECIDEGREE_MAX,
-				       max_fcc_ma * 1000);
+	rc = read_cycle_range_data(profile_node, "qcom,jeita-fcc-ranges",
+				   cycle_count_num,
+				   chip->jeita_fcc_config->fcc_cfg,
+				   BATT_HOT_DECIDEGREE_MAX, max_fcc_ma * 1000);
 	if (rc < 0) {
 		pr_debug(
 			"Read qcom,jeita-fcc-ranges failed from battery profile, rc=%d\n",
@@ -397,9 +425,10 @@ static int get_step_chg_jeita_setting_from_profile(struct step_chg_info *chip)
 		chip->sw_jeita_cfg_valid = false;
 	}
 
-	rc = read_range_data_from_node(profile_node, "qcom,jeita-fv-ranges",
-				       chip->jeita_fv_config->fv_cfg,
-				       BATT_HOT_DECIDEGREE_MAX, max_fv_uv);
+	rc = read_cycle_range_data(profile_node, "qcom,jeita-fv-ranges",
+				   cycle_count_num,
+				   chip->jeita_fv_config->fv_cfg,
+				   BATT_HOT_DECIDEGREE_MAX, max_fv_uv);
 	if (rc < 0) {
 		pr_debug(
 			"Read qcom,jeita-fv-ranges failed from battery profile, rc=%d\n",
@@ -408,13 +437,13 @@ static int get_step_chg_jeita_setting_from_profile(struct step_chg_info *chip)
 	}
 
 	chip->cold_step_chg_cfg_valid = true;
-	rc = read_range_data_from_node(profile_node,
-				       "qcom,cold-step-chg-ranges",
-				       chip->cold_step_chg_config->fcc_cfg,
-				       max_fv_uv, max_fcc_ma * 1000);
+	rc = read_cycle_range_data(profile_node, "qcom,cold-step-chg-ranges",
+				   cycle_count_num,
+				   chip->cold_step_chg_config->fcc_cfg,
+				   max_fv_uv, max_fcc_ma * 1000);
 	if (rc < 0) {
 		pr_debug(
-			"Read qcom,jeita-fv-ranges failed from battery profile, rc=%d\n",
+			"Read qcom,cold-step-chg-ranges failed from battery profile, rc=%d\n",
 			rc);
 		chip->cold_step_chg_cfg_valid = false;
 	}
