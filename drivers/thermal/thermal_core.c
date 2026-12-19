@@ -43,6 +43,8 @@ MODULE_LICENSE("GPL v2");
 #define THERMAL_MAX_ACTIVE	16
 #ifdef CONFIG_TARGET_PRODUCT_XIAOMI
 #define CPU_LIMITS_PARAM_NUM	2
+#define SKIN_VIRT_TZ_NAME	"skin-msm-therm-usr"
+#define SKIN_VIRT_TRIPS		2
 #endif
 
 static DEFINE_IDA(thermal_tz_ida);
@@ -97,6 +99,15 @@ static char board_sensor_temp[128];
 static char board_sensor_second_temp[128];
 static const char *ambient_sensor;
 static char ambient_sensor_temp[128];
+static DEFINE_MUTEX(skin_virt_lock);
+static struct thermal_zone_device *skin_virt_tz;
+static int board_sensor_temp_val;
+static bool board_sensor_temp_valid;
+static enum thermal_device_mode skin_virt_mode = THERMAL_DEVICE_ENABLED;
+static int skin_trip_temp[SKIN_VIRT_TRIPS] = { 125000, 125000 };
+static int skin_trip_hyst[SKIN_VIRT_TRIPS] = { 1000, 1000 };
+static int skin_trip_low = -INT_MAX;
+static int skin_trip_high = 125000;
 #endif
 
 /*
@@ -2007,14 +2018,46 @@ static ssize_t thermal_board_sensor_temp_show(struct device *dev,
 					      struct device_attribute *attr,
 					      char *buf)
 {
-	return snprintf(buf, PAGE_SIZE, "%s", board_sensor_temp);
+	ssize_t ret;
+
+	mutex_lock(&skin_virt_lock);
+	ret = snprintf(buf, PAGE_SIZE, "%s", board_sensor_temp);
+	mutex_unlock(&skin_virt_lock);
+
+	return ret;
 }
 
 static ssize_t thermal_board_sensor_temp_store(struct device *dev,
 					       struct device_attribute *attr,
 					       const char *buf, size_t len)
 {
+	char tmp[sizeof(board_sensor_temp)];
+	struct thermal_zone_device *tz = NULL;
+	bool need_update = false;
+	size_t copy_len;
+	int val;
+	int ret;
+
+	copy_len = min(len, sizeof(tmp) - 1);
+	memcpy(tmp, buf, copy_len);
+	tmp[copy_len] = '\0';
+
+	ret = kstrtoint(strim(tmp), 10, &val);
+
+	mutex_lock(&skin_virt_lock);
 	snprintf(board_sensor_temp, sizeof(board_sensor_temp), "%s", buf);
+	if (!ret && val > -40000 && val < 150000 && val != 0) {
+		board_sensor_temp_val = val;
+		board_sensor_temp_valid = true;
+		tz = skin_virt_tz;
+		need_update = (tz && skin_virt_mode == THERMAL_DEVICE_ENABLED &&
+			       (val >= skin_trip_high || val <= skin_trip_low));
+	}
+	mutex_unlock(&skin_virt_lock);
+
+	if (need_update)
+		thermal_zone_device_update_temp(tz, THERMAL_EVENT_UNSPECIFIED,
+						val);
 
 	return len;
 }
@@ -2192,6 +2235,202 @@ static void destroy_thermal_message_node(void)
 	thermal_message_registered = false;
 }
 
+static const char * const skin_fallback_zones[] = {
+	"quiet_therm",
+	"xo_therm",
+	"skin-therm-usr",
+	"xo-therm-adc",
+};
+
+static int skin_virt_get_temp(struct thermal_zone_device *tz, int *temp)
+{
+	enum thermal_device_mode mode;
+	bool valid;
+	int val;
+	int i;
+
+	mutex_lock(&skin_virt_lock);
+	mode = skin_virt_mode;
+	valid = board_sensor_temp_valid;
+	val = board_sensor_temp_val;
+	mutex_unlock(&skin_virt_lock);
+
+	if (mode == THERMAL_DEVICE_DISABLED) {
+		*temp = THERMAL_TEMP_INVALID;
+		return 0;
+	}
+
+	if (valid) {
+		*temp = val;
+		return 0;
+	}
+
+	for (i = 0; i < ARRAY_SIZE(skin_fallback_zones); i++) {
+		struct thermal_zone_device *fb_tz;
+		int ret;
+
+		fb_tz = thermal_zone_get_zone_by_name(skin_fallback_zones[i]);
+		if (IS_ERR(fb_tz) || fb_tz == tz)
+			continue;
+
+		ret = thermal_zone_get_temp(fb_tz, &val);
+		if (!ret) {
+			*temp = val;
+			return 0;
+		}
+	}
+
+	return -EAGAIN;
+}
+
+static int skin_virt_set_trips(struct thermal_zone_device *tz, int low,
+			       int high)
+{
+	mutex_lock(&skin_virt_lock);
+	skin_trip_low = low;
+	skin_trip_high = high;
+	mutex_unlock(&skin_virt_lock);
+
+	return 0;
+}
+
+static int skin_virt_get_mode(struct thermal_zone_device *tz,
+			      enum thermal_device_mode *mode)
+{
+	mutex_lock(&skin_virt_lock);
+	*mode = skin_virt_mode;
+	mutex_unlock(&skin_virt_lock);
+
+	return 0;
+}
+
+static int skin_virt_set_mode(struct thermal_zone_device *tz,
+			      enum thermal_device_mode mode)
+{
+	mutex_lock(&skin_virt_lock);
+	skin_virt_mode = mode;
+	mutex_unlock(&skin_virt_lock);
+
+	thermal_zone_device_update(tz, THERMAL_EVENT_UNSPECIFIED);
+	return 0;
+}
+
+static int skin_virt_get_trip_type(struct thermal_zone_device *tz, int trip,
+				   enum thermal_trip_type *type)
+{
+	if (trip < 0 || trip >= SKIN_VIRT_TRIPS)
+		return -EINVAL;
+
+	*type = THERMAL_TRIP_PASSIVE;
+	return 0;
+}
+
+static int skin_virt_get_trip_temp(struct thermal_zone_device *tz, int trip,
+				   int *temp)
+{
+	if (trip < 0 || trip >= SKIN_VIRT_TRIPS)
+		return -EINVAL;
+
+	mutex_lock(&skin_virt_lock);
+	*temp = skin_trip_temp[trip];
+	mutex_unlock(&skin_virt_lock);
+
+	return 0;
+}
+
+static int skin_virt_set_trip_temp(struct thermal_zone_device *tz, int trip,
+				   int temp)
+{
+	if (trip < 0 || trip >= SKIN_VIRT_TRIPS)
+		return -EINVAL;
+
+	mutex_lock(&skin_virt_lock);
+	skin_trip_temp[trip] = temp;
+	mutex_unlock(&skin_virt_lock);
+
+	return 0;
+}
+
+static int skin_virt_get_trip_hyst(struct thermal_zone_device *tz, int trip,
+				   int *hyst)
+{
+	if (trip < 0 || trip >= SKIN_VIRT_TRIPS)
+		return -EINVAL;
+
+	mutex_lock(&skin_virt_lock);
+	*hyst = skin_trip_hyst[trip];
+	mutex_unlock(&skin_virt_lock);
+
+	return 0;
+}
+
+static int skin_virt_set_trip_hyst(struct thermal_zone_device *tz, int trip,
+				   int hyst)
+{
+	if (trip < 0 || trip >= SKIN_VIRT_TRIPS || hyst < 0)
+		return -EINVAL;
+
+	mutex_lock(&skin_virt_lock);
+	skin_trip_hyst[trip] = hyst;
+	mutex_unlock(&skin_virt_lock);
+
+	return 0;
+}
+
+static struct thermal_zone_device_ops skin_virt_ops = {
+	.get_temp = skin_virt_get_temp,
+	.set_trips = skin_virt_set_trips,
+	.get_mode = skin_virt_get_mode,
+	.set_mode = skin_virt_set_mode,
+	.get_trip_type = skin_virt_get_trip_type,
+	.get_trip_temp = skin_virt_get_trip_temp,
+	.set_trip_temp = skin_virt_set_trip_temp,
+	.get_trip_hyst = skin_virt_get_trip_hyst,
+	.set_trip_hyst = skin_virt_set_trip_hyst,
+};
+
+static struct thermal_zone_params skin_virt_tzp = {
+	.governor_name = "user_space",
+	.no_hwmon = true,
+};
+
+static void create_skin_virt_zone(void)
+{
+	struct thermal_zone_device *existing;
+	struct thermal_zone_device *tz;
+
+	existing = thermal_zone_get_zone_by_name(SKIN_VIRT_TZ_NAME);
+	if (!IS_ERR(existing))
+		return;
+
+	tz = thermal_zone_device_register(SKIN_VIRT_TZ_NAME, SKIN_VIRT_TRIPS,
+					  GENMASK(SKIN_VIRT_TRIPS - 1, 0),
+					  NULL, &skin_virt_ops, &skin_virt_tzp,
+					  0, 0);
+	if (IS_ERR(tz)) {
+		pr_warn("Thermal: failed to register %s: %ld\n",
+			SKIN_VIRT_TZ_NAME, PTR_ERR(tz));
+		return;
+	}
+
+	mutex_lock(&skin_virt_lock);
+	skin_virt_tz = tz;
+	mutex_unlock(&skin_virt_lock);
+}
+
+static void destroy_skin_virt_zone(void)
+{
+	struct thermal_zone_device *tz;
+
+	mutex_lock(&skin_virt_lock);
+	tz = skin_virt_tz;
+	skin_virt_tz = NULL;
+	mutex_unlock(&skin_virt_lock);
+
+	if (tz)
+		thermal_zone_device_unregister(tz);
+}
+
 #if IS_REACHABLE(CONFIG_DRM)
 static const char *get_screen_state_name(int mode)
 {
@@ -2283,6 +2522,8 @@ static int __init thermal_init(void)
 		pr_warn("Thermal: create thermal message node failed, return %d\n",
 			result);
 
+	create_skin_virt_zone();
+
 #if IS_REACHABLE(CONFIG_DRM)
 	sm.thermal_notifier.notifier_call = screen_state_for_thermal_callback;
 	if (mi_drm_register_client(&sm.thermal_notifier) < 0)
@@ -2331,6 +2572,9 @@ static void thermal_exit(void)
 #endif
 #endif
 	unregister_pm_notifier(&thermal_pm_nb);
+#ifdef CONFIG_TARGET_PRODUCT_XIAOMI
+	destroy_skin_virt_zone();
+#endif
 	of_thermal_destroy_zones();
 	destroy_workqueue(thermal_passive_wq);
 	genetlink_exit();
