@@ -403,12 +403,12 @@ And public attribution of xiaomi platforms(like L3A and so and)
 	qcom,sec-charger-config = <0>;
 	qcom,usb-icl-ua = <6200000>;
 	qcom,fcc-max-ua = <12300000>;
-	qcom,fv-max-uv = <4540000>;
-	qcom,non-fcc-fv-max-uv = <4480000>;
+	qcom,fv-max-uv = <4490000>;
+	qcom,non-fcc-fv-max-uv = <4490000>;
 	qcom,dc-icl-ua = <1000000>;
 	qcom,auto-recharge-vbat-mv = <4430000>;
 	qcom,chg-term-src = <1>;
-	qcom,chg-term-current-ma = <(-200)>;
+	qcom,chg-term-current-ma = <(-230)>;
 	qcom,step-charging-enable;
 	qcom,sw-jeita-enable;
 	qcom,chg-warm-th= <480>;
@@ -530,15 +530,15 @@ And public attribution of xiaomi platforms(like L3A and so and)
 	usbpd_pm {
 		compatible = "xiaomi,usbpd-pm";
 		status = "ok";
-		mi,pd-bat-volt-max = <4540>;
+		mi,pd-bat-volt-max = <4490>;
 		mi,pd-bat-curr-max = <12300>;
 		mi,pd-bus-volt-max = <12000>;
 		mi,pd-bus-curr-max = <6200>;
 		mi,pd-non-ffc-bat-volt-max = <4480>;
 		mi,pd-bus-curr-compensate  = <0>;
-		mi,step-charge-high-vol-curr-max = <4400>;
-		mi,cell-vol-high-threshold-mv = <4510>;
-		mi,cell-vol-max-threshold-mv = <4540>;
+		mi,step-charge-high-vol-curr-max = <4490>;
+		mi,cell-vol-high-threshold-mv = <4490>;
+		mi,cell-vol-max-threshold-mv = <4490>;
 		mi,pd-battery-warm-th = <480>;
 		mi,cp-sec-enable;
 		mi,pd-power-max = <67>; /*charge power max : 67W */
