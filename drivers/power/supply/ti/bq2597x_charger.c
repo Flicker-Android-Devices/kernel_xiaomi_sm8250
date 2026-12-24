@@ -1108,7 +1108,7 @@ static int bq2597x_get_adc_data(struct bq2597x *bq, int channel, int *result)
 		*result = t;
 		/* vbat need calibration read by NU2105 */
 		if (channel == ADC_VBAT) {
-			t = t * (1 + 1803 / 1000000);
+			t = div_u64((u64)t * 1001803, 1000000);
 			*result = t;
 		}
 	} else {
@@ -1121,10 +1121,9 @@ static int bq2597x_get_adc_data(struct bq2597x *bq, int channel, int *result)
 		t |= (val >> 8) & 0xFF;
 		*result = t;
 
-		if (bq->chip_vendor == SC8551) {
-			*result = (u64)t * (u64)sc8551_adc_lsb[channel] /
-				  10000000;
-		}
+		if (bq->chip_vendor == SC8551)
+			*result = div_u64((u64)t * sc8551_adc_lsb[channel],
+					  10000000);
 	}
 
 	return 0;
