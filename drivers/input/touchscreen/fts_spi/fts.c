@@ -146,10 +146,8 @@ static int fts_enable_reg(struct fts_ts_info *info, bool enable);
 static int fts_set_cur_value(int mode, int value);
 #endif
 extern int power_supply_is_system_supplied(void);
-#ifdef CONFIG_FTS_BOOST
 #define EVENT_INPUT 0x1
 extern void lpm_disable_for_dev(bool on, char event_dev);
-#endif
 #ifdef CONFIG_FTS_POWERSUPPLY_CB
 static int fts_write_charge_status(int status);
 #endif
@@ -182,9 +180,7 @@ void release_all_touches(struct fts_ts_info *info)
 	input_report_key(info->input_dev, BTN_INFO, 0);
 	mi_disp_set_fod_queue_work(0, true);
 	input_sync(info->input_dev);
-#ifdef CONFIG_FTS_BOOST
 	lpm_disable_for_dev(false, EVENT_INPUT);
-#endif
 	info->touch_id = 0;
 	info->touch_skip = 0;
 	info->fod_id = 0;
@@ -4127,9 +4123,7 @@ static void fts_leave_pointer_event_handler(struct fts_ts_info *info,
 		input_report_key(info->input_dev, BTN_TOUCH, touch_condition);
 		if (!touch_condition)
 			input_report_key(info->input_dev, BTN_TOOL_FINGER, 0);
-#ifdef CONFIG_FTS_BOOST
 		lpm_disable_for_dev(false, EVENT_INPUT);
-#endif
 
 		info->fod_pressed = false;
 		input_report_key(info->input_dev, BTN_INFO, 0);
@@ -4888,9 +4882,7 @@ static void fts_ts_sleep_work(struct work_struct *work)
 				tag);
 			pm_relax(info->dev);
 			fts_enableInterrupt();
-#ifdef CONFIG_FTS_BOOST
 			lpm_disable_for_dev(false, EVENT_INPUT);
-#endif
 			return;
 		} else {
 			logError(
@@ -4950,9 +4942,7 @@ static void fts_ts_sleep_work(struct work_struct *work)
 #endif
 	pm_relax(info->dev);
 	fts_enableInterrupt();
-#ifdef CONFIG_FTS_BOOST
 	lpm_disable_for_dev(false, EVENT_INPUT);
-#endif
 
 	return;
 }
@@ -4991,9 +4981,7 @@ static irqreturn_t fts_event_handler(int irq, void *ts_info)
 		return IRQ_HANDLED;
 	}
 #endif
-#ifdef CONFIG_FTS_BOOST
 	lpm_disable_for_dev(true, EVENT_INPUT);
-#endif
 	pm_stay_awake(info->dev);
 #ifdef TOUCH_THP_SUPPORT
 	if (info->enable_touch_raw) {
@@ -5066,10 +5054,8 @@ end:
 		} else if (!info->touch_id)
 			info->clicktouch_count = info->clicktouch_num;
 	}
-#ifdef CONFIG_FTS_BOOST
 	if (!info->touch_id)
 		lpm_disable_for_dev(false, EVENT_INPUT);
-#endif
 #ifdef FTS_XIAOMI_TOUCHFEATURE
 	wake_up(&info->wait_queue);
 #endif
@@ -7187,9 +7173,7 @@ static void fts_suspend_work(struct work_struct *work)
 	if (info->gesture_enabled || fts_need_enter_lp_mode())
 		fts_enableInterrupt();
 #endif
-#ifdef CONFIG_FTS_BOOST
 	lpm_disable_for_dev(false, EVENT_INPUT);
-#endif
 	// xiaomi_touch_set_suspend_state(XIAOMI_TOUCH_SUSPEND);
 }
 
