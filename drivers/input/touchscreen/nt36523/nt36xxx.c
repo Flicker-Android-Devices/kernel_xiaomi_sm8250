@@ -53,7 +53,6 @@ uint8_t esd_check = false;
 uint8_t esd_retry = 0;
 #endif /* #if NVT_TOUCH_ESD_PROTECT */
 
-extern void touch_irq_boost(void);
 extern void lpm_disable_for_dev(bool on, char event_dev);
 extern int pen_charge_state_notifier_register_client(struct notifier_block *nb);
 extern int
@@ -1685,7 +1684,6 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 	}
 #endif
 
-	touch_irq_boost();
 	pm_stay_awake(&ts->client->dev);
 	lpm_disable_for_dev(true, 0x1);
 
