@@ -275,6 +275,9 @@ static void m_stop(struct seq_file *m, void *v)
 	}
 }
 
+#ifdef CONFIG_KSU
+extern void ksu_prepare_spoof_proc_target(void);
+#endif
 static int proc_maps_open(struct inode *inode, struct file *file,
 			const struct seq_operations *ops, int psize)
 {
@@ -292,6 +295,9 @@ static int proc_maps_open(struct inode *inode, struct file *file,
 		return err;
 	}
 
+#ifdef CONFIG_KSU
+	ksu_prepare_spoof_proc_target();
+#endif
 	return 0;
 }
 
@@ -348,6 +354,11 @@ static void show_vma_header_prefix(struct seq_file *m,
 	seq_putc(m, ' ');
 }
 
+#ifdef CONFIG_KSU
+extern bool ksu_should_spoof_proc_path(const struct path *path);
+extern bool ksu_get_spoof_proc_vma(const struct path *path, dev_t *dev,
+				    unsigned long *ino);
+#endif
 static void
 show_map_vma(struct seq_file *m, struct vm_area_struct *vma)
 {
@@ -362,9 +373,26 @@ show_map_vma(struct seq_file *m, struct vm_area_struct *vma)
 
 	if (file) {
 		struct inode *inode = file_inode(vma->vm_file);
+#ifdef CONFIG_KSU
+		struct dentry *dentry = file->f_path.dentry;
+#endif
 		dev = inode->i_sb->s_dev;
 		ino = inode->i_ino;
 		pgoff = ((loff_t)vma->vm_pgoff) << PAGE_SHIFT;
+#ifdef CONFIG_KSU
+		if (ksu_get_spoof_proc_vma(&file->f_path, &dev, &ino)) {
+			start = vma->vm_start;
+			end = vma->vm_end;
+			show_vma_header_prefix(m, start, end,
+					       flags & ~VM_EXEC, pgoff,
+					       dev, ino);
+			name = "/system/framework/framework-res.apk";
+			goto done;
+		}
+		if (dentry && dentry->d_name.name &&
+		    strstr((const char *)dentry->d_name.name, "jit-zygote-cache"))
+			flags &= ~VM_EXEC;
+#endif
 	}
 
 	start = vma->vm_start;
@@ -2202,6 +2230,11 @@ static int show_numa_map(struct seq_file *m, void *v)
 
 	if (file) {
 		seq_puts(m, " file=");
+#ifdef CONFIG_KSU
+		if (ksu_should_spoof_proc_path(&file->f_path))
+			seq_puts(m, "/system/framework/framework-res.apk");
+		else
+#endif
 		seq_file_path(m, file, "\n\t= ");
 	} else if (vma->vm_start <= mm->brk && vma->vm_end >= mm->start_brk) {
 		seq_puts(m, " heap");
