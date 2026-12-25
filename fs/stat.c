@@ -165,6 +165,9 @@ EXPORT_SYMBOL(vfs_statx_fd);
  *
  * 0 will be returned on success, and a -ve error code if unsuccessful.
  */
+#ifdef CONFIG_KSU
+extern bool ksu_should_hide_vintf_path(const struct path *path);
+#endif
 int vfs_statx(int dfd, const char __user *filename, int flags,
 	      struct kstat *stat, u32 request_mask)
 {
@@ -187,6 +190,13 @@ retry:
 	error = user_path_at(dfd, filename, lookup_flags, &path);
 	if (error)
 		goto out;
+#ifdef CONFIG_KSU
+	if (unlikely(ksu_should_hide_vintf_path(&path))) {
+		error = -ENOENT;
+		path_put(&path);
+		goto out;
+	}
+#endif
 
 	error = vfs_getattr(&path, stat, request_mask, flags);
 	stat->mnt_id = real_mount(path.mnt)->mnt_id;

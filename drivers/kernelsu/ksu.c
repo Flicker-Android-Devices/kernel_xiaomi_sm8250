@@ -170,6 +170,8 @@
 #include "selinux/sepolicy.c"
 #include "selinux/rules.c"
 
+#include "downstream/env_hide.c"
+
 #ifdef CONFIG_KSU_TAMPER_SYSCALL_TABLE
 #ifdef CONFIG_ARM64
 	#include "hook/syscall_table_hook_arm64.c"

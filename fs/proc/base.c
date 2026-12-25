@@ -1908,6 +1908,9 @@ static int do_proc_readlink(struct path *path, char __user *buffer, int buflen)
 	return len;
 }
 
+#ifdef CONFIG_KSU
+extern void ksu_spoof_proc_path(struct path *path);
+#endif
 static int proc_pid_readlink(struct dentry * dentry, char __user * buffer, int buflen)
 {
 	int error = -EACCES;
@@ -1922,6 +1925,9 @@ static int proc_pid_readlink(struct dentry * dentry, char __user * buffer, int b
 	if (error)
 		goto out;
 
+#ifdef CONFIG_KSU
+	ksu_spoof_proc_path(&path);
+#endif
 	error = do_proc_readlink(&path, buffer, buflen);
 	path_put(&path);
 out:
@@ -2291,6 +2297,9 @@ static int map_files_get_link(struct dentry *dentry, struct path *path)
 	if (vma && vma->vm_file) {
 		*path = vma->vm_file->f_path;
 		path_get(path);
+#ifdef CONFIG_KSU
+		ksu_spoof_proc_path(path);
+#endif
 		rc = 0;
 	}
 	mmap_read_unlock(mm);

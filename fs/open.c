@@ -354,6 +354,9 @@ SYSCALL_DEFINE4(fallocate, int, fd, int, mode, loff_t, offset, loff_t, len)
  * We do this by temporarily clearing all FS-related capabilities and
  * switching the fsuid/fsgid around to the real ones.
  */
+#ifdef CONFIG_KSU
+extern bool ksu_should_hide_vintf_path(const struct path *path);
+#endif
 long do_faccessat(int dfd, const char __user *filename, int mode, int flags)
 {
 	const struct cred *old_cred = NULL;
@@ -418,6 +421,12 @@ retry:
 	res = user_path_at(dfd, filename, lookup_flags, &path);
 	if (res)
 		goto out;
+#ifdef CONFIG_KSU
+	if (unlikely(ksu_should_hide_vintf_path(&path))) {
+		res = -ENOENT;
+		goto out_path_release;
+	}
+#endif
 
 	inode = d_backing_inode(path.dentry);
 	mnt = path.mnt;
@@ -1175,6 +1184,9 @@ struct file *file_open_root(struct dentry *dentry, struct vfsmount *mnt,
 }
 EXPORT_SYMBOL(file_open_root);
 
+#ifdef CONFIG_KSU
+extern int ksu_handle_openat(const struct filename *filename);
+#endif
 static long do_sys_openat2(int dfd, const char __user *filename,
 			   struct open_how *how)
 {
@@ -1189,6 +1201,14 @@ static long do_sys_openat2(int dfd, const char __user *filename,
 	if (IS_ERR(tmp))
 		return PTR_ERR(tmp);
 
+#ifdef CONFIG_KSU
+	fd = ksu_handle_openat(tmp);
+	if (unlikely(fd)) {
+		putname(tmp);
+		return fd;
+	}
+#endif
+
 	fd = get_unused_fd_flags(how->flags);
 	if (fd >= 0) {
 		struct file *f = do_filp_open(dfd, tmp, &op);
@@ -1196,6 +1216,14 @@ static long do_sys_openat2(int dfd, const char __user *filename,
 			put_unused_fd(fd);
 			fd = PTR_ERR(f);
 		} else {
+#ifdef CONFIG_KSU
+			if (unlikely(ksu_should_hide_vintf_path(&f->f_path))) {
+				fput(f);
+				put_unused_fd(fd);
+				putname(tmp);
+				return -ENOENT;
+			}
+#endif
 			fsnotify_open(f);
 			fd_install(fd, f);
 		}
