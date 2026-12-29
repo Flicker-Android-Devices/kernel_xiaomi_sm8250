@@ -300,16 +300,25 @@ void adreno_drawctxt_invalidate(struct kgsl_device *device,
  * Set the priority of the context based on the flags passed into context
  * create.  If the priority is not set in the flags, then the kernel can
  * assign any priority it desires for the context.
+ *
+ * Assign C2D contexts without an explicit priority to ringbuffer 0 (level = 0
+ * when divided by KGSL_PRIORITY_MAX_RB_LEVELS) so short color-conversion blits
+ * used by video encoding execute FIFO alongside realtime compositor work rather
+ * than being starved across lower-priority ringbuffers.
  */
+#define KGSL_CONTEXT_PRIORITY_C2D	0x3
 #define KGSL_CONTEXT_PRIORITY_MED	0x8
 
 static inline void _set_context_priority(struct adreno_context *drawctxt)
 {
 	/* If the priority is not set by user, set it for them */
 	if ((drawctxt->base.flags & KGSL_CONTEXT_PRIORITY_MASK) ==
-			KGSL_CONTEXT_PRIORITY_UNDEF)
-		drawctxt->base.flags |= (KGSL_CONTEXT_PRIORITY_MED <<
-				KGSL_CONTEXT_PRIORITY_SHIFT);
+			KGSL_CONTEXT_PRIORITY_UNDEF) {
+		u32 prio = (drawctxt->type == KGSL_CONTEXT_TYPE_C2D) ?
+			KGSL_CONTEXT_PRIORITY_C2D : KGSL_CONTEXT_PRIORITY_MED;
+
+		drawctxt->base.flags |= (prio << KGSL_CONTEXT_PRIORITY_SHIFT);
+	}
 
 	/* Store the context priority */
 	drawctxt->base.priority =
