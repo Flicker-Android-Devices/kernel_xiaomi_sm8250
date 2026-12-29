@@ -107,8 +107,6 @@ static void quota2_log(unsigned int hooknum,
 	}
 	pm = nlmsg_data(nlh);
 	memset(pm, 0, sizeof(*pm));
-	if (skb->tstamp == 0)
-		__net_timestamp((struct sk_buff *)skb);
 	pm->hook = hooknum;
 	if (prefix != NULL)
 		strlcpy(pm->prefix, prefix, sizeof(pm->prefix));
